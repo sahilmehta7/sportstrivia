@@ -35,6 +35,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   }
 
   // Static pages
+  let grids: Array<{ slug: string; updatedAt: Date }> = [];
+
+  try {
+    grids = await prisma.gridQuiz.findMany({
+      where: {
+        status: "PUBLISHED",
+      },
+      select: {
+        slug: true,
+        updatedAt: true,
+      },
+    });
+  } catch (error) {
+    console.warn("[sitemap] Skipping grid entries. Reason:", error);
+  }
+
   const staticPages: MetadataRoute.Sitemap = [
     {
       url: baseUrl,
@@ -45,6 +61,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     {
       url: `${baseUrl}/quizzes`,
       lastModified: new Date(),
+      changeFrequency: 'weekly',
+      priority: 0.9,
+    },
+    {
+      url: `${baseUrl}/grids`,
       changeFrequency: 'weekly',
       priority: 0.9,
     },
@@ -84,5 +105,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.7,
   }));
 
-  return [...staticPages, ...quizPages, ...topicPages];
+  const gridPages: MetadataRoute.Sitemap = grids.map((grid) => ({
+    url: `${baseUrl}/grids/${grid.slug}`,
+    lastModified: grid.updatedAt,
+    changeFrequency: 'weekly',
+    priority: 0.8,
+  }));
+
+  return [...staticPages, ...quizPages, ...topicPages, ...gridPages];
 }
