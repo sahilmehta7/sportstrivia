@@ -39,12 +39,45 @@ jobs:
       - run: npx prisma validate
       - run: npm run prisma:generate
       - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts
+      - name: Verify deployment migrations against PostgreSQL
+        run: |
+          scratch=$(mktemp -d ./.migration-check.XXXXXX)
+          trap 'rm -rf "$scratch"' EXIT
+          migrations="$scratch/prisma/migrations"
+          mkdir -p "$migrations/20260401000000_ci_legacy_schema"
+          cp prisma.config.ts "$scratch/"
+          cp prisma/schema.prisma "$scratch/prisma/"
+          cp prisma/migrations/migration_lock.toml "$migrations/"
+          cat > "$migrations/20260401000000_ci_legacy_schema/migration.sql" <<'SQL'
+          CREATE TABLE "User" (id TEXT PRIMARY KEY, role TEXT NOT NULL);
+          CREATE TYPE "InterestPreferenceSource" AS ENUM ('PROFILE');
+          CREATE TABLE "UserFollowedTopic" ("userId" TEXT, "topicId" TEXT);
+          CREATE TABLE "UserInterestPreference" (
+            "id" TEXT PRIMARY KEY,
+            "userId" TEXT,
+            "topicId" TEXT,
+            "source" "InterestPreferenceSource",
+            "strength" DOUBLE PRECISION,
+            "createdAt" TIMESTAMP,
+            "updatedAt" TIMESTAMP
+          );
+          INSERT INTO "UserFollowedTopic" VALUES ('legacy-user', 'legacy-topic');
+          SQL
+          # Run the CLI with a migration fixture before introducing the pending production SQL.
+          npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
+          cp -R prisma/migrations/20260403193000_single_model_interests_cutover \
+            prisma/migrations/20261204000000_add_autopilot_batches \
+            prisma/migrations/20261204141000_sportstrivia_oauth_grants "$migrations/"
+          npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
+          npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
+          applied_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
+          test "$applied_count" = 4
+          backfilled_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c "SELECT COUNT(*) FROM \"UserInterestPreference\" WHERE \"userId\" = 'legacy-user' AND \"topicId\" = 'legacy-topic'")
+          test "$backfilled_count" = 1
       - name: Exercise OAuth routes against PostgreSQL
         env:
           RUN_AUTOPILOT_OAUTH_POSTGRES_TEST: "1"
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE TABLE "User" (id TEXT PRIMARY KEY, role TEXT NOT NULL)'
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/migrations/20261204141000_sportstrivia_oauth_grants/migration.sql
           npm test -- --runInBand --runTestsByPath tests/autopilot-oauth-postgres.integration.test.ts
       - run: npx next typegen
       - run: npx tsc --noEmit
