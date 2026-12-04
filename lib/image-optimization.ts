@@ -3,6 +3,7 @@ import sharp from 'sharp';
 export interface ImageOptimizationOptions {
     width?: number;
     height?: number;
+    withoutEnlargement?: boolean;
     quality?: number;
     maxSizeBytes?: number;
     fit?: 'cover' | 'contain' | 'fill' | 'inside' | 'outside';
@@ -19,6 +20,7 @@ export async function optimizeImage(
     const {
         width = 1280,
         height = 720,
+        withoutEnlargement = true,
         quality: initialQuality = 80,
         maxSizeBytes = 500 * 1024, // 500KB default
         fit = 'inside',
@@ -28,7 +30,7 @@ export async function optimizeImage(
 
     // First pass
     let optimizedBuffer = await sharp(buffer)
-        .resize(width, height, { fit, withoutEnlargement: true })
+        .resize(width, height, { fit, withoutEnlargement })
         .webp({ quality })
         .toBuffer();
 
@@ -37,7 +39,7 @@ export async function optimizeImage(
     while (optimizedBuffer.length > maxSizeBytes && quality > 20) {
         quality -= 15; // Aggressive step down
         optimizedBuffer = await sharp(buffer)
-            .resize(width, height, { fit, withoutEnlargement: true })
+            .resize(width, height, { fit, withoutEnlargement })
             .webp({ quality })
             .toBuffer();
     }

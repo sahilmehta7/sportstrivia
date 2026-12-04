@@ -1,6 +1,6 @@
 # Sportstrivia Autopilot
 
-The Codex connector can list batches, create standard quiz drafts from a brief or quiz JSON, and edit draft titles and descriptions. The worker prepares a draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
+The Codex connector can list batches, create standard quiz drafts from a brief or quiz JSON, and edit draft titles and descriptions. The connector can also search and read website quizzes and edit questions, SEO, or cover art on unpublished drafts. The worker prepares a draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
 
 ## Staging setup
 
@@ -35,6 +35,15 @@ The calendar uses IST weekdays with Sunday as 0. Example:
 ```
 
 A recurring brief creates one batch per matching local date. A recurring draft has the same review requirements as an on-demand draft.
+
+## Quiz editing with Codex
+
+Use `search_quizzes` to find a website quiz, then `read_quiz` to get its questions, SEO fields, cover and current content hash. Reads require `sportstrivia:read`. The following tools require `sportstrivia:drafts` and the current hash.
+
+- `edit_quiz_draft_questions` edits existing multiple-choice questions in a fixed question pool. Each edited question is copied into the target quiz, leaving any shared question or other quiz intact.
+- `update_quiz_draft_seo` changes only supplied SEO fields. Use null to clear a title or description, or an empty array to clear keywords.
+- `generate_quiz_draft_cover` uses `GEMINI_API_KEY` on the web server. `upload_quiz_draft_cover` accepts plain base64 for a still JPEG, PNG, or WebP of up to 2 MiB. Both store a 1280 × 720 cover in the website's existing quiz image bucket. The finished cover URL uses that bucket's public access.
+- Edits return a new content hash. Use it for the next edit. Changes to Autopilot drafts invalidate the previous preview and queue a fresh one. Published and approved quizzes cannot be changed through these tools.
 
 ## Review, pause and recovery
 

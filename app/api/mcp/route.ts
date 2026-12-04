@@ -3,7 +3,15 @@ import { prisma } from "@/lib/db";
 import { authorizeMcp, oauthConfig, readScope, resourceMetadataUrl, writeScope } from "@/lib/autopilot/oauth";
 import { batchInputSchema, editDraft, editDraftSchema, enqueueBatch, requestKeySchema } from "@/lib/autopilot/batches";
 
+import { AppError } from "@/lib/errors";
+import {
+  editQuestionsSchema, editQuizQuestions, generateCoverSchema, getQuiz, maxCoverBase64Length,
+  readQuizSchema, searchQuizzes, searchQuizzesSchema, updateQuizCover, updateQuizSeo, updateSeoSchema,
+  uploadCoverSchema,
+} from "@/lib/autopilot/quiz-editor";
+
 export const runtime = "nodejs";
+export const maxDuration = 60;
 const protocols = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const noCache = { "Cache-Control": "no-store" };
 const text = (value: unknown, isError = false) => ({
@@ -29,6 +37,84 @@ const quizBrief = {
   required: ["kind", "topic", "sport", "difficulty", "numQuestions"],
   additionalProperties: false,
 };
+
+function objectSchema(properties: Record<string, unknown>, required: string[] = []) {
+  return { type: "object", properties, required, additionalProperties: false };
+}
+const string = { type: "string" };
+const quizRef = { quizId: string };
+const revisionRef = { ...quizRef, contentHash: string };
+const revisionFields = ["quizId", "contentHash"];
+
+const editorialTools = [
+  {
+    name: "search_quizzes",
+    description: "Search website quizzes by title or slug, with optional sport and status filters.",
+    scope: readScope,
+    inputSchema: objectSchema({
+      query: string, sport: string, status: { enum: ["DRAFT", "REVIEW", "PUBLISHED", "ARCHIVED"] },
+      limit: { type: "integer", minimum: 1, maximum: 30 }, offset: { type: "integer", minimum: 0, maximum: 10000 },
+    }),
+    annotations: { readOnlyHint: true },
+    execute: (input: unknown) => searchQuizzes(searchQuizzesSchema.parse(input ?? {})),
+  },
+  {
+    name: "read_quiz",
+    description: "Read a quiz, its SEO and cover, and up to 20 questions with their answers. Retrieves the content hash required for edits.",
+    scope: readScope,
+    inputSchema: objectSchema({ ...quizRef, questionOffset: { type: "integer", minimum: 0, maximum: 10000 } }, ["quizId"]),
+    annotations: { readOnlyHint: true },
+    execute: (input: unknown) => getQuiz(readQuizSchema.parse(input)),
+  },
+  {
+    name: "edit_quiz_draft_questions",
+    description: "Edit existing questions in a fixed standard draft. Use pool IDs and the latest hash from read_quiz. Omitted fields stay as they are.",
+    scope: writeScope,
+    inputSchema: objectSchema({
+      ...revisionRef,
+      questions: { type: "array", minItems: 1, maxItems: 15, items: objectSchema({
+        poolId: string, text: string, hint: { type: ["string", "null"] }, explanation: { type: ["string", "null"] },
+        answers: { type: "array", minItems: 2, maxItems: 4, items: objectSchema({
+          text: string, isCorrect: { type: "boolean" },
+        }, ["text", "isCorrect"]) },
+      }, ["poolId"]) },
+    }, [...revisionFields, "questions"]),
+    annotations: { idempotentHint: false, openWorldHint: false },
+    execute: (input: unknown) => editQuizQuestions(editQuestionsSchema.parse(input)),
+  },
+  {
+    name: "update_quiz_draft_seo",
+    description: "Change the SEO title, meta description, or keywords of an unpublished draft. Use the latest content hash.",
+    scope: writeScope,
+    inputSchema: objectSchema({
+      ...revisionRef, seoTitle: { type: ["string", "null"], maxLength: 100 },
+      seoDescription: { type: ["string", "null"], maxLength: 160 },
+      seoKeywords: { type: "array", maxItems: 20, items: string },
+    }, revisionFields),
+    annotations: { idempotentHint: false, openWorldHint: false },
+    execute: (input: unknown) => updateQuizSeo(updateSeoSchema.parse(input)),
+  },
+  {
+    name: "generate_quiz_draft_cover",
+    description: "Generate and attach a 16:9 cover for an unpublished draft with the website's AI cover generator.",
+    scope: writeScope,
+    inputSchema: objectSchema(revisionRef, revisionFields),
+    annotations: { idempotentHint: false, openWorldHint: true },
+    execute: (input: unknown) => updateQuizCover(generateCoverSchema.parse(input)),
+  },
+  {
+    name: "upload_quiz_draft_cover",
+    description: "Attach a supplied still JPEG, PNG or WebP of up to 2 MiB as a 16:9 cover. Send plain base64 without a data URL prefix.",
+    scope: writeScope,
+    inputSchema: objectSchema({ ...revisionRef, imageBase64: { type: "string", maxLength: maxCoverBase64Length } }, [...revisionFields, "imageBase64"]),
+    annotations: { idempotentHint: false, openWorldHint: true },
+    execute: (input: unknown) => {
+      const { imageBase64, ...draft } = uploadCoverSchema.parse(input);
+      return updateQuizCover(draft, imageBase64);
+    },
+  },
+];
+
 const tools = [
   {
     name: "edit_quiz_draft_metadata",
@@ -72,6 +158,7 @@ const tools = [
     annotations: { destructiveHint: false, idempotentHint: true, openWorldHint: false },
     scope: writeScope,
   },
+  ...editorialTools,
 ];
 
 function rpc(id: string | number | null, result: unknown) {
@@ -82,7 +169,10 @@ function rpcError(id: string | number | null, code: number, message: string) {
   return Response.json({ jsonrpc: "2.0", id, error: { code, message } }, { headers: noCache, status: id === null ? 400 : 200 });
 }
 
-async function readLimitedBody(request: Request) {
+const standardBodyLimit = 64 * 1024;
+
+async function readLimitedBody(request: Request, canUpload: boolean) {
+  const limit = canUpload ? maxCoverBase64Length + standardBodyLimit : standardBodyLimit;
   const reader = request.body?.getReader();
   if (!reader) throw new Error("Missing body");
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -90,11 +180,11 @@ async function readLimitedBody(request: Request) {
   let body = "";
   while (true) {
     const { done, value } = await reader.read();
-    if (done) return JSON.parse(body + decoder.decode()) as unknown;
+    if (done) return { value: JSON.parse(body + decoder.decode()) as unknown, bytes };
     bytes += value.length;
-    if (bytes > 65536) {
+    if (bytes > limit) {
       await reader.cancel();
-      throw new Error("Request exceeds 64 KiB");
+      throw new Error("Request exceeds the tool size limit");
     }
     body += decoder.decode(value, { stream: true });
   }
@@ -141,14 +231,19 @@ export async function POST(request: Request) {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return new Response(null, { status: 415 });
   }
-  let parsed;
+  let payload;
   try {
-    parsed = rpcSchema.safeParse(await readLimitedBody(request));
+    payload = await readLimitedBody(request, principal.scopes.has(writeScope));
   } catch {
     return rpcError(null, -32700, "Invalid JSON or request size");
   }
+  const parsed = rpcSchema.safeParse(payload.value);
   if (!parsed.success) return rpcError(null, -32600, "Invalid request");
   const { id, method, params } = parsed.data;
+  if (payload.bytes > standardBodyLimit && (method !== "tools/call" ||
+      !z.object({ name: z.literal("upload_quiz_draft_cover") }).safeParse(params).success)) {
+    return rpcError(id ?? null, -32600, "Only cover uploads may exceed 64 KiB.");
+  }
   if (id === undefined) return new Response(null, { status: 202, headers: noCache });
 
   if (method === "initialize") {
@@ -162,7 +257,9 @@ export async function POST(request: Request) {
   }
   if (method === "ping") return rpc(id, {});
   if (method === "tools/list") {
-    return rpc(id, { tools: tools.filter(tool => principal.scopes.has(tool.scope)).map(({ scope, ...tool }) => tool) });
+    return rpc(id, { tools: tools.filter(tool => principal.scopes.has(tool.scope)).map(tool => ({
+      name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations,
+    })) });
   }
   if (method !== "tools/call") return rpcError(id, -32601, "Method not found");
 
@@ -177,6 +274,7 @@ export async function POST(request: Request) {
     });
   }
   try {
+    if ("execute" in tool) return rpc(id, text(await tool.execute(call.data.arguments)));
     if (tool.name === "list_content_batches") {
       const rows = await prisma.autopilotBatch.findMany({
         orderBy: { createdAt: "desc" }, take: 20,
@@ -194,7 +292,10 @@ export async function POST(request: Request) {
       .safeParse(call.data.arguments);
     if (!requestArgs.success) return rpc(id, text({ error: "Invalid quiz draft request." }, true));
     return rpc(id, text(await enqueueBatch(principal.subject, requestArgs.data.requestId, requestArgs.data.input)));
-  } catch {
-    return rpc(id, text({ error: "The batch request could not be completed. Check the request ID, quiz format, and autopilot settings." }, true));
+  } catch (error) {
+    const message = error instanceof AppError && error.statusCode < 500 ? error.message
+      : error instanceof z.ZodError ? error.issues.map(issue => issue.path.join(".") + ": " + issue.message).join("; ").slice(0, 400)
+      : "The tool could not complete the request. Check the draft revision and Autopilot settings.";
+    return rpc(id, text({ error: message }, true));
   }
 }

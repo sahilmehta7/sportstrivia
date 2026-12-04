@@ -1,0 +1,68 @@
+/** @jest-environment node */
+import { prisma } from "@/lib/db";
+import { hashContent } from "./batches";
+import { decodeQuizCover, editQuizQuestions, updateQuizSeo } from "./quiz-editor";
+
+jest.mock("@/lib/db", () => ({ prisma: {
+  $transaction: jest.fn(),
+  appSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+} }));
+jest.mock("@/lib/services/restore-lock.service", () => ({ assertRestoreUnlocked: jest.fn() }));
+jest.mock("@/lib/services/quiz-cover.service", () => ({ maxQuizCoverBytes: 2 * 1024 * 1024 }));
+
+const quizId = "quiz123456789";
+const poolId = "pool123456789";
+const fixture = {
+  id: quizId, status: "DRAFT", isPublished: false, playMode: "STANDARD", questionSelectionMode: "FIXED",
+  questionPool: [{ id: poolId, question: { id: "shared-question", type: "MULTIPLE_CHOICE", questionText: "Old question?",
+    answers: [{ answerText: "A", isCorrect: true, displayOrder: 0 }, { answerText: "B", isCorrect: false, displayOrder: 1 }],
+  } }],
+};
+const tx = {
+  quiz: { findUnique: jest.fn(), update: jest.fn() },
+  autopilotBatch: { findUnique: jest.fn(), update: jest.fn() },
+  question: { create: jest.fn() },
+  quizQuestionPool: { update: jest.fn() },
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.replaceProperty(process, "env", { ...process.env, SPORTSTRIVIA_AUTOPILOT_ENABLED: "true" });
+  tx.quiz.findUnique.mockResolvedValue(fixture);
+  tx.autopilotBatch.findUnique.mockResolvedValue({ id: "batch", status: "REVIEW", sitePublishedAt: null });
+  tx.question.create.mockResolvedValue({ id: "replacement" });
+  (prisma.$transaction as jest.Mock).mockImplementation(fn => fn(tx));
+});
+afterEach(() => jest.restoreAllMocks());
+
+test("clones a shared question and changes only the selected pool entry", async () => {
+  await editQuizQuestions({ quizId, contentHash: hashContent(fixture), questions: [{ poolId, text: "New question?" }] });
+  expect(tx.question.create).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({ questionText: "New question?" }),
+  }));
+  expect(tx.quizQuestionPool.update).toHaveBeenCalledWith({ where: { id: poolId }, data: { questionId: "replacement" } });
+  expect(tx.autopilotBatch.update).toHaveBeenCalledWith(expect.objectContaining({
+    data: expect.objectContaining({ status: "QUEUED", contentHash: null, previewKey: null }),
+  }));
+});
+
+test("rejects stale revisions and approved batches before writing", async () => {
+  await expect(updateQuizSeo({ quizId, contentHash: "stale", seoTitle: "Sports" })).rejects.toThrow("changed");
+  tx.autopilotBatch.findUnique.mockResolvedValue({ status: "APPROVED", sitePublishedAt: null });
+  await expect(updateQuizSeo({ quizId, contentHash: hashContent(fixture), seoTitle: "Sports" }))
+    .rejects.toThrow("without an approval");
+  expect(tx.quiz.update).not.toHaveBeenCalled();
+});
+
+test("updates only supplied SEO fields and supports a normal website draft", async () => {
+  tx.autopilotBatch.findUnique.mockResolvedValue(null);
+  await updateQuizSeo({ quizId, contentHash: hashContent(fixture), seoDescription: null });
+  expect(tx.quiz.update).toHaveBeenCalledWith({ where: { id: quizId }, data: { seoDescription: null } });
+  expect(tx.autopilotBatch.update).not.toHaveBeenCalled();
+});
+
+test("accepts canonical base64 and rejects a data URL or malformed padding", () => {
+  expect(decodeQuizCover("aGVsbG8=").toString()).toBe("hello");
+  expect(() => decodeQuizCover("data:image/png;base64,aGVsbG8=")).toThrow();
+  expect(() => decodeQuizCover("aGVsbG8===")).toThrow();
+});

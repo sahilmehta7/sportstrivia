@@ -78,17 +78,23 @@ export function validStandardQuiz(quiz: {
     });
 }
 
-export async function readDraft(db: Pick<Prisma.TransactionClient, "quiz">, quizId: string) {
-  const quiz = await db.quiz.findUnique({
+export const quizRevisionInclude = {
+  questionPool: {
+    orderBy: [{ order: "asc" }, { id: "asc" }],
+    include: { question: { include: { answers: { orderBy: { id: "asc" } } } } },
+  },
+  topicConfigs: { orderBy: { id: "asc" } },
+} satisfies Prisma.QuizInclude;
+
+export async function readQuizRevision(db: Pick<Prisma.TransactionClient, "quiz">, quizId: string) {
+  return db.quiz.findUnique({
     where: { id: quizId },
-    include: {
-      questionPool: {
-        orderBy: [{ order: "asc" }, { id: "asc" }],
-        include: { question: { include: { answers: { orderBy: { id: "asc" } } } } },
-      },
-      topicConfigs: { orderBy: { id: "asc" } },
-    },
+    include: quizRevisionInclude,
   });
+}
+
+export async function readDraft(db: Pick<Prisma.TransactionClient, "quiz">, quizId: string) {
+  const quiz = await readQuizRevision(db, quizId);
   if (!quiz || quiz.status !== "DRAFT" || quiz.isPublished || quiz.playMode !== "STANDARD") {
     throw new Error("The batch requires an unpublished standard quiz.");
   }
