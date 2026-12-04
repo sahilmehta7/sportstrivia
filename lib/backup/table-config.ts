@@ -56,7 +56,4 @@ export const BACKUP_TABLES: TableConfig[] = [
   { model: "GridAttempt", delegate: "gridAttempt" },
   { model: "GridAnswer", delegate: "gridAnswer" },
   { model: "QuestionAnswerStat", delegate: "questionAnswerStat" },
-  { model: "AutopilotBatch", delegate: "autopilotBatch" },
-  { model: "SportstriviaOAuthGrant", delegate: "sportstriviaOAuthGrant" },
-  { model: "SportstriviaMcpIdempotencyKey", delegate: "sportstriviaMcpIdempotencyKey" },
 ];

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Difficulty, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -7,7 +6,7 @@ import { createBackgroundTask } from "@/lib/services/background-task.service";
 import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
 import { importQuizDraft, parseQuizImport } from "@/lib/services/quiz-import.service";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
-import { hashContent, isAutopilotPaused, quizRevisionHash, readQuizRevision, validStandardQuiz } from "./batches";
+import { hashContent, matchesQuizRevision, quizRevisionHash, readQuizRevision, validStandardQuiz } from "./batches";
 
 const id = z.string().regex(/^[a-z0-9]{10,40}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -15,7 +14,6 @@ const revision = z.object({ quizId: id, contentHash: hash }).strict();
 const requestId = z.string().regex(/^[A-Za-z0-9_-]{8,80}$/);
 const questionInput = z.object({
   text: z.string().trim().min(1).max(400),
-  topic: z.string().trim().min(1).max(160).optional(),
   difficulty: z.nativeEnum(Difficulty).default(Difficulty.MEDIUM),
   hint: z.string().trim().min(1).max(400).nullable().optional(),
   explanation: z.string().trim().min(1).max(1200).nullable().optional(),
@@ -37,139 +35,338 @@ export const unpublishQuizSchema = revision.extend({ confirmation: z.literal("UN
 export const scheduleQuizSchema = revision.extend({ publishAt: z.string().datetime({ offset: true }), confirmation: z.literal("SCHEDULE") }).strict();
 export const performanceSchema = z.object({ quizId: id, from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() }).strict();
 export const topSchema = z.object({ from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional(), limit: z.number().int().min(1).max(50).default(10) }).strict();
-export const searchAnalyticsSchema = z.object({ context: z.enum(["QUIZ", "TOPIC"]).optional(), limit: z.number().int().min(1).max(100).default(25) }).strict();
+export const searchAnalyticsSchema = z.object({ context: z.enum(["QUIZ", "TOPIC"]).optional() }).strict();
 export const jobStatusSchema = z.object({ jobId: id }).strict();
 
-function safeRequest(value: unknown) { return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue; }
-function keyHash(ownerId: string, operation: string, key: string) { return createHash("sha256").update(JSON.stringify([ownerId, operation, key])).digest("hex"); }
-
-async function idempotent<T>(ownerId: string, operation: string, key: string, request: unknown, run: () => Promise<T>): Promise<T> {
-  const keyHashValue = keyHash(ownerId, operation, key);
-  const requestJson = safeRequest(request);
-  const existing = await prisma.sportstriviaMcpIdempotencyKey.findUnique({ where: { keyHash: keyHashValue } });
-  if (existing && existing.expiresAt > new Date()) {
-    if (hashContent(existing.request) !== hashContent(requestJson)) throw new ConflictError("That request ID already belongs to different content.");
-    if (existing.response) return existing.response as T;
-    throw new ConflictError("That request is already in progress. Retry with the same request ID.");
+export class McpServiceError extends AppError {
+  constructor(message: string, code: string, public readonly jobId?: string) {
+    super(503, message, code);
   }
-  if (existing) await prisma.sportstriviaMcpIdempotencyKey.delete({ where: { keyHash: keyHashValue } });
+}
+
+type Revision = z.infer<typeof revision>;
+type Quiz = NonNullable<Awaited<ReturnType<typeof readQuizRevision>>>;
+type Receipt = { quizId: string; contentHash: string; jobId?: string };
+type ImportInput = Parameters<typeof importQuizDraft>[0];
+
+function hasDatabaseCode(error: unknown, code: string) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
+}
+
+async function saveDraftOnce(
+  ownerId: string, operation: string, key: string, input: unknown,
+  prepare: () => Promise<{ quiz: ImportInput; jobId?: string }>,
+): Promise<Receipt> {
+  await assertRestoreUnlocked();
+  const keyHash = hashContent([ownerId, operation, key]);
+  const requestHash = hashContent(input);
+  const receipts = prisma.sportstriviaMcpIdempotencyKey;
+  const existing = await receipts.findUnique({ where: { keyHash } });
+  if (existing) {
+    if (existing.requestHash !== requestHash) throw new ConflictError("That request ID already belongs to different content.");
+    if (existing.response) return existing.response as Receipt;
+    if (existing.expiresAt > new Date()) throw new ConflictError("This request is still in progress. Retry with the same request ID.");
+    await receipts.deleteMany({ where: { id: existing.id, expiresAt: { lte: new Date() }, response: { equals: Prisma.DbNull } } });
+  }
+
+  let reservation;
   try {
-    await prisma.sportstriviaMcpIdempotencyKey.create({ data: { ownerId, operation, keyHash: keyHashValue, request: requestJson, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) } });
+    reservation = await receipts.create({
+      data: { ownerId, operation, keyHash, requestHash, expiresAt: new Date(Date.now() + 5 * 60_000) },
+    });
   } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ConflictError("That request is already in progress. Retry with the same request ID.");
+    if (hasDatabaseCode(error, "P2002")) {
+      throw new ConflictError("This request is already reserved. Retry with the same request ID.");
+    }
     throw error;
   }
+
   try {
-    const response = await run();
-    await prisma.sportstriviaMcpIdempotencyKey.update({ where: { keyHash: keyHashValue }, data: { response: safeRequest(response) } });
-    return response;
+    const { quiz, jobId } = await prepare();
+    let receipt: Receipt | undefined;
+    await importQuizDraft(quiz, async (tx, quizId) => {
+      const result = await readQuizRevision(tx, quizId);
+      if (!result) throw new NotFoundError("Draft could not be read.");
+      receipt = { quizId, contentHash: quizRevisionHash(result), ...(jobId ? { jobId } : {}) };
+      await tx.sportstriviaMcpIdempotencyKey.update({ where: { id: reservation.id }, data: { response: receipt } });
+    });
+    if (!receipt) throw new McpServiceError("Draft creation did not complete.", "QUIZ_CREATE_FAILED");
+    return receipt;
   } catch (error) {
-    await prisma.sportstriviaMcpIdempotencyKey.delete({ where: { keyHash: keyHashValue } }).catch(() => undefined);
+    // The import and receipt commit together. A successful but unacknowledged commit keeps its receipt.
+    await receipts.deleteMany({ where: { id: reservation.id, response: { equals: Prisma.DbNull } } }).catch(() => undefined);
     throw error;
   }
 }
 
-async function directEditable(input: z.infer<typeof revision>) {
-  const quiz = await readQuizRevision(prisma, input.quizId);
-  if (!quiz) throw new NotFoundError("Quiz not found.");
-  if (quiz.status !== "DRAFT" || quiz.isPublished) throw new ConflictError("Only unpublished drafts can be changed.");
-  if (quizRevisionHash(quiz) !== input.contentHash && hashContent(quiz) !== input.contentHash) throw new ConflictError("The quiz changed. Read it again before editing.");
-  return quiz;
-}
-
-async function revisionResult(quizId: string) {
-  const quiz = await readQuizRevision(prisma, quizId);
-  if (!quiz) throw new NotFoundError("Quiz not found.");
-  return { quizId, contentHash: quizRevisionHash(quiz) };
-}
-
-export async function createQuiz(ownerId: string, input: z.infer<typeof createQuizSchema>) {
-  return idempotent(ownerId, "create_quiz", input.requestId, input, async () => {
+export function createQuiz(ownerId: string, input: z.infer<typeof createQuizSchema>) {
+  return saveDraftOnce(ownerId, "create_quiz", input.requestId, input, async () => {
     const parsed = parseQuizImport(input.quiz);
-    if (!parsed.success || !validStandardQuiz(parsed.data)) throw new BadRequestError("Provide a valid standard quiz with 3–15 unique multiple-choice questions.");
-    const quiz = await importQuizDraft(parsed.data);
-    if (!quiz) throw new AppError(502, "Quiz draft could not be created.", "QUIZ_CREATE_FAILED");
-    return revisionResult(quiz.id);
+    if (!parsed.success || !validStandardQuiz(parsed.data)) {
+      throw new BadRequestError("Provide a standard quiz with 3–15 unique multiple-choice questions and one correct answer each.");
+    }
+    return { quiz: parsed.data };
   });
 }
 
 export async function generateQuiz(ownerId: string, input: z.infer<typeof generateQuizSchema>) {
-  return idempotent(ownerId, "generate_quiz", input.requestId, input, async () => {
-    if (!process.env.OPENAI_API_KEY) throw new AppError(503, "Quiz generation is unavailable: OPENAI_API_KEY is not configured.", "GENERATOR_NOT_CONFIGURED");
-    const task = await createBackgroundTask({ type: "AI_QUIZ_GENERATION", label: "MCP quiz • " + input.topic, input: { topic: input.topic, sport: input.sport, difficulty: input.difficulty, numQuestions: input.numQuestions, instructions: input.instructions } });
+  return saveDraftOnce(ownerId, "generate_quiz", input.requestId, input, async () => {
+    if (!process.env.OPENAI_API_KEY) {
+      throw new McpServiceError("Set OPENAI_API_KEY on the web deployment to enable quiz generation.", "GENERATOR_NOT_CONFIGURED");
+    }
+    const { requestId: _requestId, ...brief } = input;
+    const task = await createBackgroundTask({ userId: ownerId, type: "AI_QUIZ_GENERATION", label: "MCP quiz generation", input: brief });
     await processAIQuizTask(task.id);
-    const finished = await prisma.adminBackgroundTask.findUnique({ where: { id: task.id } });
-    if (finished?.status !== "COMPLETED") throw new AppError(502, "Quiz generation failed. Inspect the job status for details.", "GENERATION_FAILED");
+    const finished = await prisma.adminBackgroundTask.findUnique({ where: { id: task.id }, select: { status: true, result: true } });
+    if (finished?.status !== "COMPLETED") {
+      throw new McpServiceError("Quiz generation failed. Check the job status before retrying.", "GENERATION_FAILED", task.id);
+    }
     const result = z.object({ quiz: z.unknown() }).safeParse(finished.result);
-    if (!result.success) throw new AppError(502, "Quiz generation returned an invalid result.", "GENERATION_INVALID_RESULT");
-    const parsed = parseQuizImport(result.data.quiz);
-    if (!parsed.success || !validStandardQuiz(parsed.data)) throw new AppError(502, "Generated quiz did not pass standard validation.", "GENERATION_INVALID_QUIZ");
-    const quiz = await importQuizDraft(parsed.data);
-    if (!quiz) throw new AppError(502, "Generated quiz draft could not be created.", "QUIZ_CREATE_FAILED");
-    return { ...(await revisionResult(quiz.id)), jobId: task.id };
+    const parsed = parseQuizImport(result.success ? result.data.quiz : null);
+    if (!parsed.success || !validStandardQuiz(parsed.data) || parsed.data.questions?.length !== input.numQuestions) {
+      throw new McpServiceError("Generated quiz failed validation. Check the brief and retry.", "GENERATION_INVALID_QUIZ", task.id);
+    }
+    return { quiz: parsed.data, jobId: task.id };
   });
 }
 
-export async function updateQuiz(input: z.infer<typeof updateQuizSchema>) {
+async function changeQuiz(
+  input: Revision, apply: (tx: Prisma.TransactionClient, quiz: Quiz) => Promise<unknown>,
+  published = false,
+) {
   await assertRestoreUnlocked();
-  const current = await directEditable(input);
-  await prisma.quiz.update({ where: { id: current.id }, data: { ...(input.title === undefined ? {} : { title: input.title }), ...(input.description === undefined ? {} : { description: input.description }), ...(input.sport === undefined ? {} : { sport: input.sport }), ...(input.difficulty === undefined ? {} : { difficulty: input.difficulty }), ...(input.seoTitle === undefined ? {} : { seoTitle: input.seoTitle }), ...(input.seoDescription === undefined ? {} : { seoDescription: input.seoDescription }), ...(input.seoKeywords === undefined ? {} : { seoKeywords: [...new Set(input.seoKeywords)] }) } });
-  return revisionResult(current.id);
-}
-
-export async function addQuizQuestions(input: z.infer<typeof addQuestionsSchema>) {
-  await assertRestoreUnlocked();
-  const current = await directEditable(input);
-  if (current.playMode !== "STANDARD" || current.questionSelectionMode !== "FIXED") throw new BadRequestError("Questions can only be added to a standard fixed-pool quiz.");
-  await prisma.$transaction(async tx => {
-    const general = await tx.topic.findFirst({ where: { slug: "general" }, select: { id: true } });
-    if (!general) throw new BadRequestError("The General topic is missing.");
-    const existing = new Set(current.questionPool.map(pool => pool.question.questionText.trim().toLowerCase()));
-    for (const [offset, question] of input.questions.entries()) {
-      if (existing.has(question.text.trim().toLowerCase())) throw new BadRequestError("The quiz would contain duplicate question text.");
-      const created = await tx.question.create({ data: { topicId: general.id, type: "MULTIPLE_CHOICE", difficulty: question.difficulty, questionText: question.text, hint: question.hint ?? null, explanation: question.explanation ?? null, answers: { create: question.answers.map((answer, index) => ({ answerText: answer.text, isCorrect: answer.isCorrect, displayOrder: index })) } }, select: { id: true } });
-      await tx.quizQuestionPool.create({ data: { quizId: current.id, questionId: created.id, order: current.questionPool.length + offset } });
+  try {
+    return await prisma.$transaction(async tx => {
+      const quiz = await readQuizRevision(tx, input.quizId);
+      if (!quiz) throw new NotFoundError("Quiz not found.");
+      if (!matchesQuizRevision(quiz, input.contentHash)) throw new ConflictError("Read the quiz again to get its latest revision.");
+      const batch = await tx.autopilotBatch.findUnique({ where: { quizId: quiz.id }, select: { id: true } });
+      if (batch) throw new ConflictError("Manage this quiz through its Autopilot batch.");
+      if (published ? quiz.status !== "PUBLISHED" || !quiz.isPublished : quiz.status !== "DRAFT" || quiz.isPublished) {
+        throw new ConflictError(published ? "This quiz is already offline." : "This operation requires an unpublished draft.");
+      }
+      await apply(tx, quiz);
+      const updated = await readQuizRevision(tx, quiz.id);
+      if (!updated) throw new NotFoundError("Quiz not found.");
+      return { quizId: updated.id, contentHash: quizRevisionHash(updated), status: updated.status,
+        isPublished: updated.isPublished, publishAt: updated.startTime?.toISOString() ?? null };
+    }, { isolationLevel: "Serializable", timeout: 15_000 });
+  } catch (error) {
+    if (hasDatabaseCode(error, "P2034")) {
+      throw new ConflictError("A concurrent update changed the quiz. Read it again before retrying.");
     }
-    await tx.quiz.update({ where: { id: current.id }, data: { updatedAt: new Date() } });
-  }, { isolationLevel: "Serializable" });
-  return revisionResult(current.id);
+    throw error;
+  }
 }
 
-export async function removeQuizQuestions(input: z.infer<typeof removeQuestionsSchema>) {
-  await assertRestoreUnlocked();
-  const current = await directEditable(input);
-  const selected = new Set(input.poolIds);
-  if (input.poolIds.some(poolId => !current.questionPool.some(pool => pool.id === poolId))) throw new BadRequestError("Use question pool IDs from the selected quiz.");
-  if (current.questionPool.length - selected.size < 3) throw new BadRequestError("A quiz must retain at least 3 questions.");
-  await prisma.$transaction(async tx => {
-    await tx.quizQuestionPool.deleteMany({ where: { quizId: current.id, id: { in: [...selected] } } });
-    await tx.quiz.update({ where: { id: current.id }, data: { updatedAt: new Date() } });
-  }, { isolationLevel: "Serializable" });
-  return revisionResult(current.id);
+export function updateQuiz(input: z.infer<typeof updateQuizSchema>) {
+  const { quizId, contentHash, ...data } = input;
+  return changeQuiz({ quizId, contentHash }, tx => tx.quiz.update({ where: { id: quizId }, data }));
+}
+
+function assertFixed(quiz: Quiz) {
+  if (quiz.playMode !== "STANDARD" || quiz.questionSelectionMode !== "FIXED") {
+    throw new BadRequestError("Question changes require a standard quiz with a fixed question pool.");
+  }
+}
+
+function validatePool(quiz: Quiz, additional: Array<z.infer<typeof questionInput>> = []) {
+  return validStandardQuiz({
+    playMode: quiz.playMode,
+    questions: [
+      ...quiz.questionPool.map(({ question }) => ({
+        type: question.type, text: question.questionText,
+        answers: question.answers.map(({ answerText, isCorrect }) => ({ text: answerText, isCorrect })),
+      })),
+      ...additional,
+    ],
+  });
+}
+
+export function addQuizQuestions(input: z.infer<typeof addQuestionsSchema>) {
+  return changeQuiz(input, async (tx, quiz) => {
+    assertFixed(quiz);
+    if (!validatePool(quiz, input.questions)) {
+      throw new BadRequestError("The resulting pool must have 3–15 unique questions, distinct choices and one correct answer per question.");
+    }
+    const topicId = quiz.questionPool[0]?.question.topicId ??
+      (await tx.topic.findUnique({ where: { slug: "general" }, select: { id: true } }))?.id;
+    if (!topicId) throw new BadRequestError("Add a General topic before adding questions to an empty quiz.");
+    const lastOrder = Math.max(0, ...quiz.questionPool.map(row => row.order ?? 0));
+    for (const [index, question] of input.questions.entries()) {
+      await tx.quizQuestionPool.create({
+        data: {
+          quiz: { connect: { id: quiz.id } }, order: lastOrder + index + 1,
+          question: { create: {
+            topicId, difficulty: question.difficulty, questionText: question.text,
+            hint: question.hint, explanation: question.explanation,
+            answers: { create: question.answers.map(({ text, isCorrect }, displayOrder) => ({
+              answerText: text, isCorrect, displayOrder,
+            })) },
+          } },
+        },
+      });
+    }
+    await tx.quiz.update({ where: { id: quiz.id }, data: { updatedAt: new Date() } });
+  });
+}
+
+export function removeQuizQuestions(input: z.infer<typeof removeQuestionsSchema>) {
+  return changeQuiz(input, async (tx, quiz) => {
+    assertFixed(quiz);
+    const selected = new Set(input.poolIds);
+    if (selected.size !== input.poolIds.length || input.poolIds.some(id => !quiz.questionPool.some(row => row.id === id))) {
+      throw new BadRequestError("Supply distinct question pool IDs from this quiz.");
+    }
+    if (quiz.questionPool.length - selected.size < 3) throw new BadRequestError("A quiz must retain at least 3 questions.");
+    await tx.quizQuestionPool.deleteMany({ where: { quizId: quiz.id, id: { in: input.poolIds } } });
+    await tx.quiz.update({ where: { id: quiz.id }, data: { updatedAt: new Date() } });
+  });
+}
+
+function validateRevision(quiz: Quiz) {
+  const errors: string[] = [];
+  if (!quiz.title.trim()) errors.push("Title is empty.");
+  if (quiz.questionSelectionMode !== "FIXED" || !validatePool(quiz)) {
+    errors.push("Use a standard fixed pool of 3–15 unique multiple-choice questions with distinct choices and one correct answer each.");
+  }
+  const warnings = ["Factual accuracy requires editorial review."];
+  if (!quiz.seoTitle || !quiz.seoDescription) warnings.push("SEO title or description is missing.");
+  return { valid: errors.length === 0, errors, warnings, contentHash: quizRevisionHash(quiz) };
 }
 
 export async function validateQuiz(input: z.infer<typeof validateQuizSchema>) {
   const quiz = await readQuizRevision(prisma, input.quizId);
   if (!quiz) throw new NotFoundError("Quiz not found.");
-  const errors: string[] = [], warnings: string[] = [];
-  const texts = quiz.questionPool.map(pool => pool.question.questionText.trim().toLowerCase());
-  if (quiz.playMode !== "STANDARD") errors.push("Only standard quizzes are supported by this validator.");
-  if (texts.length < 3 || texts.length > 15) errors.push("A standard quiz must contain 3–15 questions.");
-  if (new Set(texts).size !== texts.length) errors.push("Question text is duplicated.");
-  quiz.questionPool.forEach((pool, index) => { const answers = pool.question.answers; if (answers.length < 2 || answers.length > 4) errors.push(`Question ${index + 1} must have 2–4 answers.`); if (answers.filter(answer => answer.isCorrect).length !== 1) errors.push(`Question ${index + 1} must have exactly one correct answer.`); });
-  if (!quiz.title.trim()) errors.push("Title is empty.");
-  if (!quiz.seoTitle || !quiz.seoDescription) warnings.push("SEO title or description is missing.");
-  return { valid: errors.length === 0, errors, warnings, contentHash: quizRevisionHash(quiz) };
+  return validateRevision(quiz);
 }
 
-async function publishGuard(input: z.infer<typeof revision>) { await assertRestoreUnlocked(); const quiz = await directEditable(input); const validation = await validateQuiz({ quizId: quiz.id }); if (!validation.valid) throw new BadRequestError("Quiz validation failed: " + validation.errors.join(" ")); return quiz; }
-export async function publishQuiz(input: z.infer<typeof publishQuizSchema>) { const quiz = await publishGuard(input); const updated = await prisma.quiz.update({ where: { id: quiz.id }, data: { status: "PUBLISHED", isPublished: true, startTime: null } }); return { quizId: updated.id, status: updated.status, isPublished: updated.isPublished }; }
-export async function unpublishQuiz(input: z.infer<typeof unpublishQuizSchema>) { await assertRestoreUnlocked(); const quiz = await readQuizRevision(prisma, input.quizId); if (!quiz) throw new NotFoundError("Quiz not found."); if (quizRevisionHash(quiz) !== input.contentHash && hashContent(quiz) !== input.contentHash) throw new ConflictError("The quiz changed. Read it again before editing."); const updated = await prisma.quiz.update({ where: { id: quiz.id }, data: { status: "DRAFT", isPublished: false } }); return { quizId: updated.id, status: updated.status, isPublished: updated.isPublished }; }
-export async function scheduleQuiz(input: z.infer<typeof scheduleQuizSchema>) { const quiz = await publishGuard(input); const publishAt = new Date(input.publishAt); if (publishAt <= new Date()) throw new BadRequestError("publishAt must be in the future."); const updated = await prisma.quiz.update({ where: { id: quiz.id }, data: { startTime: publishAt, status: "DRAFT", isPublished: false } }); return { quizId: updated.id, status: updated.status, publishAt: updated.startTime?.toISOString() ?? null }; }
+function releaseQuiz(input: Revision, startTime: Date | null) {
+  return changeQuiz(input, (tx, quiz) => {
+    const validation = validateRevision(quiz);
+    if (!validation.valid) throw new BadRequestError(validation.errors.join(" "));
+    const now = new Date();
+    if (startTime && startTime <= now) throw new BadRequestError("publishAt must be in the future.");
+    if (quiz.endTime && quiz.endTime <= (startTime ?? now)) {
+      throw new BadRequestError("Publication must be before the quiz end time.");
+    }
+    return tx.quiz.update({ where: { id: quiz.id }, data: { status: "PUBLISHED", isPublished: true, startTime } });
+  });
+}
 
-export async function getQuizPerformance(input: z.infer<typeof performanceSchema>) { const quiz = await prisma.quiz.findUnique({ where: { id: input.quizId }, select: { id: true, title: true } }); if (!quiz) throw new NotFoundError("Quiz not found."); const where = { quizId: input.quizId, ...(input.from || input.to ? { completedAt: { ...(input.from ? { gte: new Date(input.from) } : {}), ...(input.to ? { lte: new Date(input.to) } : {}) } } : {}) }; const [attempts, completed, correct] = await Promise.all([prisma.quizAttempt.count({ where }), prisma.quizAttempt.count({ where: { ...where, completedAt: { not: null } } }), prisma.quizAttempt.aggregate({ where, _avg: { score: true, averageResponseTime: true }, _sum: { correctAnswers: true, totalQuestions: true } })]); return { quizId: quiz.id, title: quiz.title, attempts, completed, completionRate: attempts ? completed / attempts : 0, averageScore: correct._avg.score ?? 0, averageResponseTime: correct._avg.averageResponseTime ?? 0, correctAnswers: correct._sum.correctAnswers ?? 0, totalQuestions: correct._sum.totalQuestions ?? 0 }; }
-export async function getTopQuizzes(input: z.infer<typeof topSchema>) { const where = input.from || input.to ? { completedAt: { ...(input.from ? { gte: new Date(input.from) } : {}), ...(input.to ? { lte: new Date(input.to) } : {}) } } : {}; const groups = await prisma.quizAttempt.groupBy({ by: ["quizId"], where, _count: { _all: true }, _avg: { score: true }, orderBy: { _count: { quizId: "desc" } }, take: input.limit }); const quizzes = await prisma.quiz.findMany({ where: { id: { in: groups.map(group => group.quizId) } }, select: { id: true, title: true, slug: true } }); const byId = new Map(quizzes.map(quiz => [quiz.id, quiz])); return groups.map(group => ({ ...byId.get(group.quizId), attempts: group._count._all, averageScore: group._avg.score ?? 0 })); }
-export async function getSearchAnalytics(input: z.infer<typeof searchAnalyticsSchema>) { const rows = await prisma.searchQuery.findMany({ where: input.context ? { context: input.context } : undefined, orderBy: [{ timesSearched: "desc" }, { lastSearchedAt: "desc" }], take: input.limit, select: { query: true, context: true, timesSearched: true, lastResultCount: true, lastSearchedAt: true } }); return { queries: rows.map(row => ({ ...row, lastSearchedAt: row.lastSearchedAt.toISOString() })) }; }
-export async function getSystemHealth() { const checks: Record<string, unknown> = {}; try { await prisma.$queryRaw`SELECT 1`; checks.database = { ok: true }; } catch { checks.database = { ok: false }; } checks.generator = { quiz: Boolean(process.env.OPENAI_API_KEY), cover: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY) }; checks.autopilot = { enabled: process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED === "true", worker: "separate deployment; heartbeat not exposed" }; return { ok: checks.database && (checks.database as { ok: boolean }).ok === true, checks }; }
-export async function getAutopilotStatus() { const paused = await isAutopilotPaused(); const counts = await prisma.autopilotBatch.groupBy({ by: ["status"], _count: { _all: true } }); return { enabled: process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED === "true", paused, worker: { status: "unverified", reason: "The worker is a separate process and no heartbeat is persisted." }, queue: Object.fromEntries(counts.map(row => [row.status, row._count._all])), generatorConfigured: { quiz: Boolean(process.env.OPENAI_API_KEY), cover: Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY) } }; }
-export async function getJobStatus(input: z.infer<typeof jobStatusSchema>) { const job = await prisma.autopilotBatch.findUnique({ where: { id: input.jobId }, select: { id: true, status: true, issue: true, attempts: true, quizId: true, createdAt: true, updatedAt: true } }); if (!job) throw new NotFoundError("Job not found."); return { ...job, createdAt: job.createdAt.toISOString(), updatedAt: job.updatedAt.toISOString() }; }
+export function publishQuiz(input: z.infer<typeof publishQuizSchema>) {
+  return releaseQuiz(input, null);
+}
+
+export function scheduleQuiz(input: z.infer<typeof scheduleQuizSchema>) {
+  return releaseQuiz(input, new Date(input.publishAt));
+}
+
+export function unpublishQuiz(input: z.infer<typeof unpublishQuizSchema>) {
+  return changeQuiz(input, tx => tx.quiz.update({
+    where: { id: input.quizId }, data: { status: "DRAFT", isPublished: false, startTime: null },
+  }), true);
+}
+
+function dateRange(input: { from?: string; to?: string }) {
+  const from = input.from ? new Date(input.from) : undefined;
+  const to = input.to ? new Date(input.to) : undefined;
+  if (from && to && from >= to) throw new BadRequestError("from must precede to.");
+  return { gte: from, lt: to };
+}
+
+export async function getQuizPerformance(input: z.infer<typeof performanceSchema>) {
+  const startedAt = dateRange(input);
+  return prisma.$transaction(async tx => {
+    const quiz = await tx.quiz.findUnique({ where: { id: input.quizId }, select: { id: true, title: true } });
+    if (!quiz) throw new NotFoundError("Quiz not found.");
+    const where = { quizId: quiz.id, startedAt, isPracticeMode: false };
+    const attempts = await tx.quizAttempt.count({ where });
+    const completion = await tx.quizAttempt.aggregate({
+      where: { ...where, completedAt: { not: null } },
+      _count: true, _avg: { score: true, averageResponseTime: true },
+      _sum: { correctAnswers: true, totalQuestions: true },
+    });
+    return {
+      quizId: quiz.id, title: quiz.title, attempts, completed: completion._count,
+      completionRate: attempts ? completion._count / attempts : 0,
+      averageScore: completion._avg.score, averageResponseTime: completion._avg.averageResponseTime,
+      correctAnswers: completion._sum.correctAnswers ?? 0, totalQuestions: completion._sum.totalQuestions ?? 0,
+    };
+  }, { isolationLevel: "RepeatableRead" });
+}
+
+export async function getTopQuizzes(input: z.infer<typeof topSchema>) {
+  const groups = await prisma.quizAttempt.groupBy({
+    by: ["quizId"], where: { isPracticeMode: false, completedAt: { ...dateRange(input), not: null } },
+    _count: { _all: true }, _avg: { score: true },
+    orderBy: [{ _count: { quizId: "desc" } }, { quizId: "asc" }], take: input.limit,
+  });
+  const quizzes = await prisma.quiz.findMany({
+    where: { id: { in: groups.map(group => group.quizId) } },
+    select: { id: true, title: true, slug: true },
+  });
+  const byId = new Map(quizzes.map(quiz => [quiz.id, quiz]));
+  return groups.flatMap(group => {
+    const quiz = byId.get(group.quizId);
+    return quiz ? [{ ...quiz, completedAttempts: group._count._all, averageScore: group._avg.score }] : [];
+  });
+}
+
+export async function getSearchAnalytics(input: z.infer<typeof searchAnalyticsSchema>) {
+  const where = { context: input.context };
+  const [totals, noResultRows] = await Promise.all([
+    prisma.searchQuery.aggregate({ where, _count: true, _sum: { timesSearched: true } }),
+    prisma.searchQuery.count({ where: { ...where, lastResultCount: 0 } }),
+  ]);
+  return { distinctQueries: totals._count, searches: totals._sum.timesSearched ?? 0,
+    queriesWithNoResultsOnLastSearch: noResultRows };
+}
+
+export async function getSystemHealth() {
+  let database = true;
+  try { await prisma.$queryRaw`SELECT 1`; } catch { database = false; }
+  return {
+    ok: database, database,
+    quizGeneratorConfigured: Boolean(process.env.OPENAI_API_KEY),
+    coverGeneratorConfigured: Boolean(process.env.GEMINI_API_KEY),
+  };
+}
+
+const heartbeatSchema = z.object({ at: z.string().datetime(), enabled: z.boolean(), generatorConfigured: z.boolean() });
+
+function readHeartbeat(value?: string) {
+  if (!value) return null;
+  try { return heartbeatSchema.parse(JSON.parse(value)); } catch { return null; }
+}
+
+export async function getAutopilotStatus() {
+  const [settings, counts] = await Promise.all([
+    prisma.appSettings.findMany({ where: { key: { in: ["autopilot.paused", "autopilot.workerHeartbeat"] } } }),
+    prisma.autopilotBatch.groupBy({ by: ["status"], _count: { _all: true } }),
+  ]);
+  const enabled = process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED === "true";
+  const databasePaused = settings.find(setting => setting.key === "autopilot.paused")?.value === "true";
+  const heartbeat = readHeartbeat(settings.find(setting => setting.key === "autopilot.workerHeartbeat")?.value);
+  const age = heartbeat ? Date.now() - Date.parse(heartbeat.at) : null;
+  return {
+    enabled, databasePaused, paused: !enabled || databasePaused,
+    worker: { ...heartbeat, status: age === null ? "unverified" : age >= 0 && age <= 15 * 60_000 ? "recent" : "stale" },
+    queue: Object.fromEntries(counts.map(row => [row.status, row._count._all])),
+  };
+}
+
+export async function getJobStatus(ownerId: string, input: z.infer<typeof jobStatusSchema>) {
+  const generation = await prisma.adminBackgroundTask.findFirst({
+    where: { id: input.jobId, userId: ownerId, type: "AI_QUIZ_GENERATION", label: "MCP quiz generation" },
+    select: { id: true, status: true, createdAt: true, updatedAt: true },
+  });
+  if (generation) return { kind: "quiz-generation", ...generation };
+  const batch = await prisma.autopilotBatch.findFirst({
+    where: { id: input.jobId, requestedBy: ownerId },
+    select: { id: true, status: true, attempts: true, quizId: true, createdAt: true, updatedAt: true },
+  });
+  if (!batch) throw new NotFoundError("Job not found.");
+  return { kind: "autopilot", ...batch, ...(batch.status === "ATTENTION"
+    ? { nextStep: "Review the batch in Content → Autopilot before retrying." } : {}) };
+}

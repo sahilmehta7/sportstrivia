@@ -3,7 +3,7 @@ CREATE TABLE "SportstriviaMcpIdempotencyKey" (
     "ownerId" TEXT NOT NULL,
     "operation" TEXT NOT NULL,
     "keyHash" TEXT NOT NULL,
-    "request" JSONB NOT NULL,
+    "requestHash" TEXT NOT NULL,
     "response" JSONB,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "expiresAt" TIMESTAMP(3) NOT NULL,
@@ -12,3 +12,4 @@ CREATE TABLE "SportstriviaMcpIdempotencyKey" (
 CREATE UNIQUE INDEX "SportstriviaMcpIdempotencyKey_keyHash_key" ON "SportstriviaMcpIdempotencyKey"("keyHash");
 CREATE INDEX "SportstriviaMcpIdempotencyKey_ownerId_operation_createdAt_idx" ON "SportstriviaMcpIdempotencyKey"("ownerId", "operation", "createdAt");
 CREATE INDEX "SportstriviaMcpIdempotencyKey_expiresAt_idx" ON "SportstriviaMcpIdempotencyKey"("expiresAt");
+ALTER TABLE "SportstriviaMcpIdempotencyKey" ENABLE ROW LEVEL SECURITY;

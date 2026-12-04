@@ -1268,7 +1268,7 @@ model SportstriviaMcpIdempotencyKey {
   ownerId   String
   operation String
   keyHash   String   @unique
-  request   Json
+  requestHash String
   response  Json?
   createdAt DateTime @default(now())
   expiresAt DateTime

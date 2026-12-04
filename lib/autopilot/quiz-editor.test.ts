@@ -62,6 +62,7 @@ test("rejects stale revisions and approved batches before writing", async () => 
 });
 
 test("updates only supplied SEO fields and supports a normal website draft", async () => {
+  delete process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED;
   tx.autopilotBatch.findUnique.mockResolvedValue(null);
   await updateQuizSeo({ quizId, contentHash: hashContent(fixture), seoDescription: null });
   expect(tx.quiz.update).toHaveBeenCalledWith({ where: { id: quizId }, data: { seoDescription: null } });

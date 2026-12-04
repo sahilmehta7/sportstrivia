@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { authorizeMcp, oauthConfig, readScope, resourceMetadataUrl, writeScope } from "@/lib/autopilot/oauth";
 import { analyticsScope, operationsScope, publishScope, quizWriteScope } from "@/lib/autopilot/oauth-scopes";
@@ -31,8 +33,8 @@ const quizBrief = {
   type: "object",
   properties: {
     kind: { const: "generate" },
-    topic: { type: "string" },
-    sport: { type: "string" },
+    topic: { type: "string", minLength: 3, maxLength: 160 },
+    sport: { type: "string", minLength: 2, maxLength: 50 },
     difficulty: { enum: ["EASY", "MEDIUM", "HARD"] },
     numQuestions: { type: "integer", minimum: 3, maximum: 15 },
   },
@@ -169,17 +171,27 @@ const tools = [
   { name: "validate_quiz", description: "Validate quiz structure, duplicate questions, answer quality, and basic SEO readiness.", scope: readScope, inputSchema: objectSchema({ quizId: string }, ["quizId"]), annotations: { readOnlyHint: true } },
   { name: "publish_quiz", description: "Publish a validated quiz after an explicit PUBLISH confirmation and current revision hash.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, confirmation: { const: "PUBLISH" } }, [...revisionFields, "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
   { name: "unpublish_quiz", description: "Take a quiz offline after an explicit UNPUBLISH confirmation and current revision hash.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, confirmation: { const: "UNPUBLISH" } }, [...revisionFields, "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
-  { name: "schedule_quiz", description: "Set a future website publication time after an explicit SCHEDULE confirmation. Does not schedule social content.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, publishAt: { type: "string", format: "date-time" }, confirmation: { const: "SCHEDULE" } }, [...revisionFields, "publishAt", "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
+  { name: "schedule_quiz", description: "Set future website play availability with explicit SCHEDULE confirmation. Quiz metadata may appear in Coming Soon before that time.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, publishAt: { type: "string", format: "date-time" }, confirmation: { const: "SCHEDULE" } }, [...revisionFields, "publishAt", "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
   { name: "get_quiz_performance", description: "Return quiz attempts, completion, score, response-time, and answer totals for an optional date range.", scope: analyticsScope, inputSchema: objectSchema({ quizId: string, from: { type: "string", format: "date-time" }, to: { type: "string", format: "date-time" } }, ["quizId"]), annotations: { readOnlyHint: true } },
   { name: "get_top_quizzes", description: "Rank quizzes by completed attempts for an optional date range.", scope: analyticsScope, inputSchema: objectSchema({ from: { type: "string", format: "date-time" }, to: { type: "string", format: "date-time" }, limit: { type: "integer", minimum: 1, maximum: 50 } }), annotations: { readOnlyHint: true } },
-  { name: "get_search_analytics", description: "Return the most searched internal queries and result counts.", scope: analyticsScope, inputSchema: objectSchema({ context: { enum: ["QUIZ", "TOPIC"] }, limit: { type: "integer", minimum: 1, maximum: 100 } }), annotations: { readOnlyHint: true } },
+  { name: "get_search_analytics", description: "Return internal search volume and zero-result query counts, optionally filtered by context.", scope: analyticsScope, inputSchema: objectSchema({ context: { enum: ["QUIZ", "TOPIC"] } }), annotations: { readOnlyHint: true } },
   { name: "get_system_health", description: "Check database availability and non-secret generator and Autopilot configuration state.", scope: operationsScope, inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
   { name: "get_autopilot_status", description: "Report Autopilot enablement, pause state, queue counts, generator configuration, and worker verification limits.", scope: operationsScope, inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
-  { name: "get_job_status", description: "Read an Autopilot batch status and safe failure details by job ID.", scope: operationsScope, inputSchema: objectSchema({ jobId: string }, ["jobId"]), annotations: { readOnlyHint: true } },
+  { name: "get_job_status", description: "Read the status of your quiz generation job or Autopilot batch by ID.", scope: operationsScope, inputSchema: objectSchema({ jobId: string }, ["jobId"]), annotations: { readOnlyHint: true } },
 ];
 
 function rpc(id: string | number | null, result: unknown) {
   return Response.json({ jsonrpc: "2.0", id, result }, { headers: noCache });
+}
+
+async function releaseResult(operation: Promise<unknown>) {
+  const result = await operation;
+  try {
+    revalidatePath("/sitemap.xml");
+  } catch {
+    console.error(JSON.stringify({ event: "mcp_sitemap_revalidation_failed" }));
+  }
+  return text(result);
 }
 
 function rpcError(id: string | number | null, code: number, message: string) {
@@ -299,15 +311,15 @@ export async function POST(request: Request) {
       case "add_quiz_questions": return rpc(id, text(await mcpTools.addQuizQuestions(mcpTools.addQuestionsSchema.parse(args))));
       case "remove_quiz_questions": return rpc(id, text(await mcpTools.removeQuizQuestions(mcpTools.removeQuestionsSchema.parse(args))));
       case "validate_quiz": return rpc(id, text(await mcpTools.validateQuiz(mcpTools.validateQuizSchema.parse(args))));
-      case "publish_quiz": return rpc(id, text(await mcpTools.publishQuiz(mcpTools.publishQuizSchema.parse(args))));
-      case "unpublish_quiz": return rpc(id, text(await mcpTools.unpublishQuiz(mcpTools.unpublishQuizSchema.parse(args))));
-      case "schedule_quiz": return rpc(id, text(await mcpTools.scheduleQuiz(mcpTools.scheduleQuizSchema.parse(args))));
+      case "publish_quiz": return rpc(id, await releaseResult(mcpTools.publishQuiz(mcpTools.publishQuizSchema.parse(args))));
+      case "unpublish_quiz": return rpc(id, await releaseResult(mcpTools.unpublishQuiz(mcpTools.unpublishQuizSchema.parse(args))));
+      case "schedule_quiz": return rpc(id, await releaseResult(mcpTools.scheduleQuiz(mcpTools.scheduleQuizSchema.parse(args))));
       case "get_quiz_performance": return rpc(id, text(await mcpTools.getQuizPerformance(mcpTools.performanceSchema.parse(args))));
       case "get_top_quizzes": return rpc(id, text(await mcpTools.getTopQuizzes(mcpTools.topSchema.parse(args ?? {}))));
       case "get_search_analytics": return rpc(id, text(await mcpTools.getSearchAnalytics(mcpTools.searchAnalyticsSchema.parse(args ?? {}))));
       case "get_system_health": return rpc(id, text(await mcpTools.getSystemHealth()));
       case "get_autopilot_status": return rpc(id, text(await mcpTools.getAutopilotStatus()));
-      case "get_job_status": return rpc(id, text(await mcpTools.getJobStatus(mcpTools.jobStatusSchema.parse(args))));
+      case "get_job_status": return rpc(id, text(await mcpTools.getJobStatus(principal.subject, mcpTools.jobStatusSchema.parse(args))));
     }
     if ("execute" in tool && typeof tool.execute === "function") {
       return rpc(id, text(await tool.execute(call.data.arguments)));
@@ -326,14 +338,18 @@ export async function POST(request: Request) {
         : rpc(id, text({ error: "Invalid metadata edit." }, true));
     }
     const requestArgs = z.object({ requestId: requestKeySchema, input: batchInputSchema }).strict()
-      .safeParse(call.data.arguments);
-    if (!requestArgs.success) return rpc(id, text({ error: "Invalid quiz draft request." }, true));
-    return rpc(id, text(await enqueueBatch(principal.subject, requestArgs.data.requestId, requestArgs.data.input)));
+      .parse(call.data.arguments);
+    return rpc(id, text(await enqueueBatch(principal.subject, requestArgs.requestId, requestArgs.input)));
   } catch (error) {
-    console.error(JSON.stringify({ event: "mcp_tool_error", tool: call.data.name, requestId: typeof call.data.arguments === "object" && call.data.arguments ? (call.data.arguments as Record<string, unknown>).requestId ?? null : null, error: error instanceof Error ? error.message : String(error) }));
-    const message = error instanceof AppError ? error.message
-      : error instanceof z.ZodError ? error.issues.map(issue => issue.path.join(".") + ": " + issue.message).join("; ").slice(0, 400)
-      : error instanceof Error && error.message.length < 300 ? error.message : "The tool could not complete the request. Check the tool inputs and service configuration.";
-    return rpc(id, text({ error: message }, true));
+    const reference = randomUUID();
+    const expected = error instanceof AppError && (error.statusCode < 500 || error instanceof mcpTools.McpServiceError);
+    const code = error instanceof z.ZodError ? "VALIDATION_ERROR" : expected ? error.code : "INTERNAL_ERROR";
+    console.error(JSON.stringify({ event: "mcp_tool_error", tool: tool.name, reference, code }));
+    const message = expected ? error.message
+      : error instanceof z.ZodError ? error.issues.map(issue => issue.path.join(".") + ": " + issue.code).join("; ").slice(0, 400)
+      : "The tool could not complete the request. Use the reference when reporting this error.";
+    return rpc(id, text({ error: message, code, reference,
+      ...(error instanceof mcpTools.McpServiceError && error.jobId ? { jobId: error.jobId } : {}),
+    }, true));
   }
 }
