@@ -1,14 +1,4 @@
 /** @jest-environment node */
-import { GET as discoverIssuer } from "@/app/.well-known/oauth-authorization-server/route";
-import { GET as discoverResource } from "@/app/.well-known/oauth-protected-resource/api/mcp/route";
-import { POST as register } from "@/app/api/mcp/oauth/register/route";
-import { POST as token } from "@/app/api/mcp/oauth/token/route";
-import { POST as revoke } from "@/app/api/mcp/oauth/revoke/route";
-import { POST as mcp } from "@/app/api/mcp/route";
-import { firstPartyConfig, parseAuthorization, sha256 } from "@/lib/autopilot/first-party-oauth";
-import { issueCode } from "@/lib/autopilot/oauth-grants";
-import { prisma } from "@/lib/db";
-
 const origin = "https://quiz.example.com";
 const resource = origin + "/api/mcp";
 const redirectUri = "http://127.0.0.1:43127/callback/codex-test";
@@ -25,12 +15,12 @@ function input(path: string, body: Record<string, string> | URLSearchParams, bea
     body: form ? body as URLSearchParams : JSON.stringify(body),
   });
 }
-const rpc = (method: string, bearer?: string) =>
-  mcp(input("/api/mcp", { jsonrpc: "2.0", id: "1", method }, bearer));
 
 const runPostgresTest = process.env.RUN_AUTOPILOT_OAUTH_POSTGRES_TEST === "1";
 
 (runPostgresTest ? describe : describe.skip)("first-party OAuth with PostgreSQL", () => {
+  let prisma: typeof import("@/lib/db").prisma | undefined;
+
   beforeAll(async () => {
     const database = new URL(process.env.DATABASE_URL ?? "");
     if (database.hostname !== "localhost" || database.pathname !== "/sportstrivia") {
@@ -42,15 +32,31 @@ const runPostgresTest = process.env.RUN_AUTOPILOT_OAUTH_POSTGRES_TEST === "1";
       SPORTSTRIVIA_MCP_RESOURCE: resource,
       SPORTSTRIVIA_MCP_SIGNING_SECRET: "throwaway-ci-signing-secret-not-for-deployment",
     });
+    ({ prisma } = await import("@/lib/db"));
     await prisma.$executeRawUnsafe('INSERT INTO "User" (id, role) VALUES ($1, $2)', owner, "ADMIN");
   });
 
   afterAll(async () => {
     jest.restoreAllMocks();
-    await prisma.$disconnect();
+    await prisma?.$disconnect();
   });
 
   test("discovers, registers, spends a code exactly once, limits tools by scope and revokes access", async () => {
+    const [
+      { GET: discoverIssuer }, { GET: discoverResource }, { POST: register }, { POST: token },
+      { POST: revoke }, { POST: mcp }, { firstPartyConfig, parseAuthorization, sha256 }, { issueCode },
+    ] = await Promise.all([
+      import("@/app/.well-known/oauth-authorization-server/route"),
+      import("@/app/.well-known/oauth-protected-resource/api/mcp/route"),
+      import("@/app/api/mcp/oauth/register/route"),
+      import("@/app/api/mcp/oauth/token/route"),
+      import("@/app/api/mcp/oauth/revoke/route"),
+      import("@/app/api/mcp/route"),
+      import("@/lib/autopilot/first-party-oauth"),
+      import("@/lib/autopilot/oauth-grants"),
+    ]);
+    const rpc = (method: string, bearer?: string) =>
+      mcp(input("/api/mcp", { jsonrpc: "2.0", id: "1", method }, bearer));
     expect((await discoverIssuer(new Request(origin + "/.well-known/oauth-authorization-server")).json()).issuer).toBe(origin);
     expect((await discoverResource().json()).authorization_servers).toEqual([origin]);
     const unauthorized = await rpc("tools/list");
