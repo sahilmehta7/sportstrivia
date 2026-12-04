@@ -4,6 +4,7 @@ import { getVideoDurationInFrames } from "./timing";
 import {
   quizVideoRenderInputSchema,
   type QuizYoutubeLandscapeProps,
+  type QuizVideoData,
   type QuizVideoRenderInputRaw,
 } from "./types";
 
@@ -22,6 +23,11 @@ export const calculateVideoMetadata = async (rawInput: QuizVideoRenderInputRaw) 
   const input = quizVideoRenderInputSchema.parse(rawInput);
   const quizData = await loadQuizForVideo(input);
 
+  return calculateVideoMetadataForQuiz(input, quizData);
+};
+
+export function calculateVideoMetadataForQuiz(rawInput: QuizVideoRenderInputRaw, quizData: QuizVideoData) {
+  const input = quizVideoRenderInputSchema.parse(rawInput);
   const props: QuizYoutubeLandscapeProps = {
     fps: input.fps,
     videoFormat: input.videoFormat,
@@ -49,4 +55,4 @@ export const calculateVideoMetadata = async (rawInput: QuizVideoRenderInputRaw) 
     defaultOutName,
     selectionSeed: quizData.selectionSeed,
   };
-};
+}

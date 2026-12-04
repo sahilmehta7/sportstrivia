@@ -236,7 +236,8 @@ export default auth(async function proxy(req: NextAuthRequest) {
 
     if (origin) {
       const normalizedOrigin = origin.replace(/\/$/, "");
-      if (!allowedOrigins.has(normalizedOrigin)) {
+      if (!allowedOrigins.has(normalizedOrigin) &&
+          !(pathname === "/api/mcp" && normalizedOrigin === "https://chatgpt.com")) {
         return NextResponse.json(
           { success: false, error: "Invalid request origin", code: "FORBIDDEN_ORIGIN" },
           { status: 403 }

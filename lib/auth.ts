@@ -36,7 +36,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     async jwt({ token, user, trigger }) {
       if (user?.id) token.id = user.id;
 
-      if ((user || trigger === "update") && typeof token.id === "string") {
+      if ((user || trigger === "update" || token.role === UserRole.ADMIN) && typeof token.id === "string") {
         const dbUser = await prisma.user.findUnique({
           where: { id: token.id },
           select: { role: true },

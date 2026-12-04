@@ -1201,3 +1201,41 @@ model QuestionAnswerStat {
   @@unique([questionId, normalizedAnswer])
   @@index([questionId])
 }
+
+enum AutopilotStatus {
+  QUEUED
+  PREPARING
+  REVIEW
+  APPROVED
+  RELEASING
+  SCHEDULED
+  LIVE
+  ATTENTION
+}
+
+model AutopilotBatch {
+  id              String          @id @default(cuid())
+  requestKey      String          @unique
+  requestedBy     String
+  status          AutopilotStatus @default(QUEUED)
+  input           Json
+  quizId          String?         @unique
+  previewKey      String?
+  contentHash     String?
+  factCheck       Json?
+  approvedBy      String?
+  approvedAt      DateTime?
+  reelAt          DateTime?
+  caption         String?
+  destination     String?
+  claimUntil      DateTime?
+  attempts        Int             @default(0)
+  sitePublishedAt DateTime?
+  metricoolPostId String?
+  socialUrl       String?
+  issue           String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status, createdAt])
+}
