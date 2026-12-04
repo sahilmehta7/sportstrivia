@@ -9,6 +9,7 @@ import { getSupabaseClient, isSupabaseConfigured, QUIZ_IMAGES_BUCKET } from "@/l
 export const maxQuizCoverBytes = 2 * 1024 * 1024;
 
 export async function generateQuizCover(quizId: string) {
+  if (!isSupabaseConfigured()) throw new BadRequestError("Quiz image storage is not configured.");
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new BadRequestError("Gemini API key is not configured.");
 

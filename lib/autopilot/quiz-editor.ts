@@ -154,7 +154,7 @@ async function saveDraft(input: Revision, apply: (tx: Prisma.TransactionClient, 
     }
     const updated = await readQuizRevision(tx, input.quizId);
     return { quizId: quiz.id, contentHash: hashContent(updated), batchStatus: batch ? "QUEUED" : null };
-  }, { isolationLevel: "Serializable" });
+  }, { isolationLevel: "Serializable", timeout: 15_000 });
 }
 
 export async function updateQuizSeo(input: z.infer<typeof updateSeoSchema>) {
@@ -177,7 +177,8 @@ export async function editQuizQuestions(input: z.infer<typeof editQuestionsSchem
       throw new BadRequestError("Question edits require a standard quiz with a fixed question pool.");
     }
     const edits = new Map(input.questions.map(edit => [edit.poolId, edit]));
-    if (edits.size !== input.questions.length || [...edits.keys()].some(id => !quiz.questionPool.some(row => row.id === id))) {
+    const poolIds = new Set(quiz.questionPool.map(row => row.id));
+    if (edits.size !== input.questions.length || [...edits.keys()].some(id => !poolIds.has(id))) {
       throw new BadRequestError("Use each question pool ID at most once and only for the selected quiz.");
     }
     const resultingTexts = quiz.questionPool.map(({ id, question }) => normalize(edits.get(id)?.text ?? question.questionText));

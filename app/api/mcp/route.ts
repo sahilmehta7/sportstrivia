@@ -274,7 +274,9 @@ export async function POST(request: Request) {
     });
   }
   try {
-    if ("execute" in tool) return rpc(id, text(await tool.execute(call.data.arguments)));
+    if ("execute" in tool && typeof tool.execute === "function") {
+      return rpc(id, text(await tool.execute(call.data.arguments)));
+    }
     if (tool.name === "list_content_batches") {
       const rows = await prisma.autopilotBatch.findMany({
         orderBy: { createdAt: "desc" }, take: 20,
