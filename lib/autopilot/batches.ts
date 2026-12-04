@@ -94,8 +94,9 @@ export async function readDraft(db: Pick<Prisma.TransactionClient, "quiz">, quiz
   }
   if (!validStandardQuiz({
     questions: quiz.questionPool.map(({ question }) => ({
-      ...question,
+      type: question.type,
       text: question.questionText,
+      answers: question.answers.map(answer => ({ text: answer.answerText, isCorrect: answer.isCorrect })),
     })),
   })) throw new Error("The quiz has invalid or duplicate multiple-choice questions.");
   return quiz;
