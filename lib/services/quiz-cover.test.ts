@@ -13,7 +13,9 @@ jest.mock("@/lib/supabase", () => ({
   }) } }),
 }));
 
-beforeEach(() => mockUpload.mockReset().mockResolvedValue({ error: null }));
+beforeEach(() => {
+  mockUpload.mockReset().mockResolvedValue({ error: null });
+});
 
 test("stores any supported cover aspect ratio as a 1280 by 720 WebP", async () => {
   const square = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#2a5eff" } })
