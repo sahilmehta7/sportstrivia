@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
@@ -147,7 +147,7 @@ async function saveDraft(input: Revision, apply: (tx: Prisma.TransactionClient, 
       await tx.autopilotBatch.update({
         where: { id: batch.id },
         data: {
-          status: "QUEUED", attempts: 0, claimUntil: null, contentHash: null, previewKey: null, factCheck: null,
+          status: "QUEUED", attempts: 0, claimUntil: null, contentHash: null, previewKey: null, factCheck: Prisma.DbNull,
           issue: null, approvedAt: null, approvedBy: null, caption: null, reelAt: null, destination: null,
         },
       });
