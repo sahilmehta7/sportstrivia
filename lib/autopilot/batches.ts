@@ -93,6 +93,24 @@ export async function readQuizRevision(db: Pick<Prisma.TransactionClient, "quiz"
   });
 }
 
+type QuizRevision = NonNullable<Awaited<ReturnType<typeof readQuizRevision>>>;
+
+export function quizRevisionHash(quiz: QuizRevision) {
+  const { updatedAt: _updatedAt, averageRating: _averageRating, totalReviews: _totalReviews, questionPool, ...content } = quiz;
+  return hashContent({
+    ...content,
+    questionPool: questionPool.map(({ question, ...pool }) => {
+      const { updatedAt: _questionUpdatedAt, timesAnswered: _answered, timesCorrect: _correct, ...questionContent } = question;
+      return { ...pool, question: questionContent };
+    }),
+  });
+}
+
+export function matchesQuizRevision(quiz: QuizRevision, expected: string) {
+  // Previously queued batches and clients may still hold a full-row hash.
+  return quizRevisionHash(quiz) === expected || hashContent(quiz) === expected;
+}
+
 export async function readDraft(db: Pick<Prisma.TransactionClient, "quiz">, quizId: string) {
   const quiz = await readQuizRevision(db, quizId);
   if (!quiz || quiz.status !== "DRAFT" || quiz.isPublished || quiz.playMode !== "STANDARD") {
@@ -121,7 +139,7 @@ export async function editDraft(input: z.infer<typeof editDraftSchema>) {
   return prisma.$transaction(async tx => {
     const current = await tx.autopilotBatch.findUnique({ where: { id: input.batchId } });
     if (!current?.quizId || current.status !== "REVIEW" || current.contentHash !== input.contentHash ||
-        hashContent(await readDraft(tx, current.quizId)) !== input.contentHash) {
+        !matchesQuizRevision(await readDraft(tx, current.quizId), input.contentHash)) {
       throw new Error("The draft version changed or is no longer editable.");
     }
     await tx.quiz.update({

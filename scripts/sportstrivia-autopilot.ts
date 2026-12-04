@@ -8,7 +8,7 @@ import { isRestoreLocked } from "@/lib/services/restore-lock.service";
 import { createBackgroundTask } from "@/lib/services/background-task.service";
 import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
 import { importQuizDraft, parseQuizImport } from "@/lib/services/quiz-import.service";
-import { batchInputSchema, enqueueBatch, hashContent, isAutopilotPaused, readDraft, validStandardQuiz } from "@/lib/autopilot/batches";
+import { batchInputSchema, enqueueBatch, isAutopilotPaused, matchesQuizRevision, quizRevisionHash, readDraft, validStandardQuiz } from "@/lib/autopilot/batches";
 import { checkQuizFacts } from "@/lib/autopilot/fact-check";
 import { metricoolPublisher, privateReelBucket, signedReel } from "@/lib/autopilot/publishing";
 import { loadQuizForVideo } from "../video/load-quiz-for-video";
@@ -113,7 +113,7 @@ async function prepare(batch: ClaimedBatch) {
     draft: await readDraft(tx, quizId),
     quizData: await loadQuizForVideo(renderInput, { allowDraft: true, db: tx }),
   }), { isolationLevel: "RepeatableRead" });
-  const contentHash = hashContent(draft);
+  const contentHash = quizRevisionHash(draft);
   const factCheck = await checkQuizFacts(draft.questionPool.map(({ question }) => ({
     questionId: question.id,
     question: question.questionText,
@@ -124,7 +124,7 @@ async function prepare(batch: ClaimedBatch) {
   quizData.quiz.coverImageUrl = null;
   quizData.questions = quizData.questions.map(question => ({ ...question, voiceoverSrc: null }));
   const { props } = calculateVideoMetadataForQuiz(renderInput, quizData);
-  if (hashContent(await readDraft(prisma, quizId)) !== contentHash) {
+  if (!matchesQuizRevision(await readDraft(prisma, quizId), contentHash)) {
     throw new Error("The draft changed during preparation. Regenerate its preview.");
   }
 
@@ -133,7 +133,7 @@ async function prepare(batch: ClaimedBatch) {
   const previewKey = batch.id + "/" + batch.attempts + "-" + contentHash + "-" + Date.now() + ".mp4";
   try {
     await renderQuizVideo(props, output);
-    if (hashContent(await readDraft(prisma, quizId)) !== contentHash) {
+    if (!matchesQuizRevision(await readDraft(prisma, quizId), contentHash)) {
       throw new Error("The draft changed during rendering. Regenerate its preview.");
     }
     const { bucket, storage } = await privateReelBucket();
@@ -162,7 +162,7 @@ async function release(batch: ClaimedBatch) {
     readDraft(prisma, quizId),
     prisma.autopilotBatch.findFirst({ where: leaseWhere(batch, 240000), select: { id: true } }),
   ]);
-  if (!claim || reviewer?.role !== "ADMIN" || hashContent(draft) !== contentHash) {
+  if (!claim || reviewer?.role !== "ADMIN" || !matchesQuizRevision(draft, contentHash)) {
     throw new Error("The reviewed draft, approval, or worker lease is no longer valid.");
   }
   const publisher = await metricoolPublisher(destination);
@@ -175,7 +175,7 @@ async function release(batch: ClaimedBatch) {
     const reviewer = await tx.user.findUnique({ where: { id: approvedBy }, select: { role: true } });
     if (reviewer?.role !== "ADMIN") throw new Error("Approval is no longer authorized.");
     const quiz = await readDraft(tx, quizId);
-    if (hashContent(quiz) !== contentHash) throw new Error("Draft changed after approval. Generate a new preview.");
+    if (!matchesQuizRevision(quiz, contentHash)) throw new Error("Draft changed after approval. Generate a new preview.");
     const updated = await tx.autopilotBatch.updateMany({
       where: { ...leaseWhere(batch, 60000), sitePublishedAt: null },
       data: { sitePublishedAt: new Date() },

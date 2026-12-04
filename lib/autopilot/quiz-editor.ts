@@ -1,10 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
+import { AppError, BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
-import { generateQuizCover, maxQuizCoverBytes, storeQuizCover } from "@/lib/services/quiz-cover.service";
-import { hashContent, isAutopilotPaused, quizRevisionInclude, readQuizRevision } from "./batches";
+import { generateQuizCover, maxQuizCoverBytes, removeUnattachedQuizCover, storeQuizCover } from "@/lib/services/quiz-cover.service";
+import { isAutopilotPaused, matchesQuizRevision, quizRevisionHash, quizRevisionInclude, readQuizRevision } from "./batches";
 
 const entityId = z.string().regex(/^[a-z0-9]{10,40}$/);
 const revision = {
@@ -95,7 +95,7 @@ export async function getQuiz(input: z.infer<typeof readQuizSchema>) {
   const end = questionOffset + 20;
   return {
     ...summary(quiz),
-    contentHash: hashContent(quiz),
+    contentHash: quizRevisionHash(quiz),
     batch: batch ? { id: batch.id, status: batch.status } : null,
     canEditDraft: isEditable(quiz, batch),
     questionSelectionMode: quiz.questionSelectionMode,
@@ -132,7 +132,7 @@ async function editableRevision(db: Pick<Prisma.TransactionClient, "quiz" | "aut
   if (!isEditable(quiz, batch)) {
     throw new ConflictError("Only unpublished drafts without an approval are editable.");
   }
-  if (hashContent(quiz) !== input.contentHash) {
+  if (!matchesQuizRevision(quiz, input.contentHash)) {
     throw new ConflictError("The quiz changed. Read it again before editing.");
   }
   return { quiz, batch };
@@ -153,7 +153,8 @@ async function saveDraft(input: Revision, apply: (tx: Prisma.TransactionClient, 
       });
     }
     const updated = await readQuizRevision(tx, input.quizId);
-    return { quizId: quiz.id, contentHash: hashContent(updated), batchStatus: batch ? "QUEUED" : null };
+    if (!updated) throw new NotFoundError("Quiz not found.");
+    return { quizId: quiz.id, contentHash: quizRevisionHash(updated), batchStatus: batch ? "QUEUED" : null };
   }, { isolationLevel: "Serializable", timeout: 15_000 });
 }
 
@@ -236,9 +237,17 @@ export async function updateQuizCover(input: Revision, imageBase64?: string) {
   const image = imageBase64 === undefined ? await generateQuizCover(input.quizId) : decodeQuizCover(imageBase64);
   // The draft can change during generation. Check it before uploading and again when saving.
   await editableRevision(prisma, input);
-  const coverUrl = await storeQuizCover(input.quizId, image);
-  const result = await saveDraft(input, tx => tx.quiz.update({
-    where: { id: input.quizId }, data: { descriptionImageUrl: coverUrl },
-  }));
-  return { ...result, coverUrl };
+  const cover = await storeQuizCover(input.quizId, image);
+  try {
+    const result = await saveDraft(input, tx => tx.quiz.update({
+      where: { id: input.quizId }, data: { descriptionImageUrl: cover.url },
+    }));
+    return { ...result, coverUrl: cover.url };
+  } catch (error) {
+    const knownRollback = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+    if (knownRollback || (error instanceof AppError && error.statusCode < 500)) {
+      await removeUnattachedQuizCover(cover.path);
+    }
+    throw error;
+  }
 }

@@ -1,14 +1,21 @@
 /** @jest-environment node */
 import { prisma } from "@/lib/db";
-import { hashContent } from "./batches";
-import { decodeQuizCover, editQuizQuestions, updateQuizSeo } from "./quiz-editor";
+import { hashContent, quizRevisionHash } from "./batches";
+import { decodeQuizCover, editQuizQuestions, updateQuizCover, updateQuizSeo } from "./quiz-editor";
 
 jest.mock("@/lib/db", () => ({ prisma: {
   $transaction: jest.fn(),
+  quiz: {}, autopilotBatch: {},
   appSettings: { findUnique: jest.fn().mockResolvedValue(null) },
 } }));
 jest.mock("@/lib/services/restore-lock.service", () => ({ assertRestoreUnlocked: jest.fn() }));
-jest.mock("@/lib/services/quiz-cover.service", () => ({ maxQuizCoverBytes: 2 * 1024 * 1024 }));
+const mockStoreCover = jest.fn();
+const mockRemoveCover = jest.fn();
+jest.mock("@/lib/services/quiz-cover.service", () => ({
+  maxQuizCoverBytes: 2 * 1024 * 1024,
+  storeQuizCover: (...args: unknown[]) => mockStoreCover(...args),
+  removeUnattachedQuizCover: (...args: unknown[]) => mockRemoveCover(...args),
+}));
 
 const quizId = "quiz123456789";
 const poolId = "pool123456789";
@@ -65,4 +72,32 @@ test("accepts canonical base64 and rejects a data URL or malformed padding", () 
   expect(decodeQuizCover("aGVsbG8=").toString()).toBe("hello");
   expect(() => decodeQuizCover("data:image/png;base64,aGVsbG8=")).toThrow();
   expect(() => decodeQuizCover("aGVsbG8===")).toThrow();
+});
+
+test("editor revision is stable across play activity and changes when quiz content changes", () => {
+  const quiz = {
+    ...fixture, updatedAt: new Date(0), totalReviews: 2, averageRating: 3,
+    questionPool: [{ ...fixture.questionPool[0], question: {
+      ...fixture.questionPool[0].question, updatedAt: new Date(0), timesAnswered: 1, timesCorrect: 1,
+    } }],
+  } as unknown as Parameters<typeof quizRevisionHash>[0];
+  const played = {
+    ...quiz, updatedAt: new Date(1000), totalReviews: 10, averageRating: 5,
+    questionPool: [{ ...quiz.questionPool[0], question: {
+      ...quiz.questionPool[0].question, updatedAt: new Date(1000), timesAnswered: 10, timesCorrect: 8,
+    } }],
+  };
+  expect(quizRevisionHash(played)).toBe(quizRevisionHash(quiz));
+  expect(quizRevisionHash({ ...quiz, seoTitle: "Edited SEO" })).not.toBe(quizRevisionHash(quiz));
+});
+
+test("removes an uploaded cover if the final save finds a newer draft", async () => {
+  mockStoreCover.mockResolvedValue({ path: "cover.webp", url: "https://example.com/cover.webp" });
+  tx.quiz.findUnique.mockResolvedValueOnce(fixture).mockResolvedValueOnce(fixture)
+    .mockResolvedValueOnce({ ...fixture, title: "Concurrent edit" });
+  Object.assign(prisma.quiz, tx.quiz);
+  Object.assign(prisma.autopilotBatch, tx.autopilotBatch);
+  await expect(updateQuizCover({ quizId, contentHash: hashContent(fixture) }, "aGVsbG8=")).rejects.toThrow("changed");
+  expect(mockRemoveCover).toHaveBeenCalledWith("cover.webp");
+  expect(tx.quiz.update).not.toHaveBeenCalled();
 });

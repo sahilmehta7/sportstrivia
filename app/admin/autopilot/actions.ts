@@ -5,7 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
-import { hashContent, isAutopilotPaused, readDraft } from "@/lib/autopilot/batches";
+import { isAutopilotPaused, matchesQuizRevision, readDraft } from "@/lib/autopilot/batches";
 import { instagramDestination } from "@/lib/autopilot/publishing";
 
 const idSchema = z.string().regex(/^[a-z0-9]{10,40}$/);
@@ -76,7 +76,7 @@ export async function approveAutopilotBatch(form: FormData) {
     if (!batch?.quizId || batch.previewKey !== previewKey || batch.status !== "REVIEW" || batch.contentHash !== contentHash) {
       throw new Error("This preview is no longer eligible for approval.");
     }
-    if (hashContent(await readDraft(tx, batch.quizId)) !== contentHash) {
+    if (!matchesQuizRevision(await readDraft(tx, batch.quizId), contentHash)) {
       throw new Error("The draft changed. Regenerate its preview before approving.");
     }
     const start = new Date(localTime.slice(0, 10) + "T00:00:00+05:30");

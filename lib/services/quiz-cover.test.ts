@@ -20,8 +20,9 @@ beforeEach(() => {
 test("stores any supported cover aspect ratio as a 1280 by 720 WebP", async () => {
   const square = await sharp({ create: { width: 100, height: 100, channels: 3, background: "#2a5eff" } })
     .png().toBuffer();
-  const url = await storeQuizCover("quiz123456789", square);
+  const { url, path } = await storeQuizCover("quiz123456789", square);
   expect(url).toMatch(/^https:\/\/example\.com\/quizzes\/quiz123456789\/cover-.+\.webp$/);
+  expect(url).toBe("https://example.com/" + path);
   const uploaded = mockUpload.mock.calls[0][1] as Buffer;
   expect(await sharp(uploaded).metadata()).toMatchObject({ width: 1280, height: 720, format: "webp" });
 });
