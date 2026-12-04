@@ -1,4 +1,6 @@
 /** @jest-environment node */
+export {};
+
 const origin = "https://quiz.example.com";
 const resource = origin + "/api/mcp";
 const redirectUri = "http://127.0.0.1:43127/callback/codex-test";
