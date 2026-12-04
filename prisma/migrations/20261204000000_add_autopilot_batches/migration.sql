@@ -28,3 +28,6 @@ CREATE TABLE "AutopilotBatch" (
 CREATE UNIQUE INDEX "AutopilotBatch_requestKey_key" ON "AutopilotBatch"("requestKey");
 CREATE UNIQUE INDEX "AutopilotBatch_quizId_key" ON "AutopilotBatch"("quizId");
 CREATE INDEX "AutopilotBatch_status_createdAt_idx" ON "AutopilotBatch"("status", "createdAt");
+
+-- This table is server-only, including when deployed to Supabase public schema.
+ALTER TABLE "AutopilotBatch" ENABLE ROW LEVEL SECURITY;
