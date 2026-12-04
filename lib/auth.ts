@@ -33,20 +33,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
   secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
   callbacks: {
-    async jwt({ token, user, trigger, session: updateData }) {
-      // Initial sign in
-      if (user) {
-        token.id = user.id;
-        // Fetch user role from database
+    async jwt({ token, user, trigger }) {
+      if (user?.id) token.id = user.id;
+
+      if ((user || trigger === "update") && typeof token.id === "string") {
         const dbUser = await prisma.user.findUnique({
-          where: { id: user.id },
+          where: { id: token.id },
           select: { role: true },
         });
-        token.role = dbUser?.role || UserRole.USER;
-      }
-      // Handle session update
-      if (trigger === "update" && updateData?.role) {
-        token.role = updateData.role;
+        token.role = dbUser?.role ?? UserRole.USER;
       }
       return token;
     },
