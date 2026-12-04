@@ -55,9 +55,7 @@ export const quizVideoQuerySelect = {
     },
   },
   questionPool: {
-    orderBy: {
-      order: "asc",
-    },
+    orderBy: [{ order: "asc" }, { id: "asc" }],
     select: {
       question: {
         select: {
@@ -69,9 +67,7 @@ export const quizVideoQuerySelect = {
               answerText: true,
               isCorrect: true,
             },
-            orderBy: {
-              displayOrder: "asc",
-            },
+            orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
           },
         },
       },
@@ -104,7 +100,11 @@ export const sanitizeQuestionForVideo = (args: {
     quizSlug,
     answerShuffleSeed,
   } = args;
-  const candidateAnswers = question.answers.slice(0, 4);
+  const firstAnswers = question.answers.slice(0, 4);
+  const correct = question.answers.find(answer => answer.isCorrect);
+  const candidateAnswers = !firstAnswers.some(answer => answer.isCorrect) && correct
+    ? [...firstAnswers.slice(0, 3), correct]
+    : firstAnswers;
   const shuffledAnswers = answerShuffleSeed ? seededShuffle(candidateAnswers, answerShuffleSeed) : candidateAnswers;
   const options = shuffledAnswers.map((answer) => answer.answerText);
   const correctAnswerIndex = shuffledAnswers.findIndex((answer) => answer.isCorrect);
@@ -246,7 +246,10 @@ const loadDailyFallbackQuestions = async (args: {
   return selectQuestionsFromTopicSets(compatibleSelectionMode, topicQuestionSets, seed);
 };
 
-export const loadQuizForVideo = async (rawInput: QuizVideoRenderInputRaw): Promise<QuizVideoData> => {
+export const loadQuizForVideo = async (
+  rawInput: QuizVideoRenderInputRaw,
+  options?: { allowDraft?: boolean; db?: Pick<typeof import("../lib/db").prisma, "quiz"> },
+): Promise<QuizVideoData> => {
   const input = quizVideoRenderInputSchema.parse(rawInput);
   await ensureVideoEnvLoaded();
 
@@ -258,7 +261,7 @@ export const loadQuizForVideo = async (rawInput: QuizVideoRenderInputRaw): Promi
 
   const { prisma } = await import("../lib/db");
 
-  const quiz = await prisma.quiz.findFirst({
+  const quiz = await (options?.db ?? prisma).quiz.findFirst({
     where: input.quizId
       ? { id: input.quizId }
       : {
@@ -271,7 +274,7 @@ export const loadQuizForVideo = async (rawInput: QuizVideoRenderInputRaw): Promi
     throw new Error("Quiz not found for provided quizId/quizSlug.");
   }
 
-  if (!quiz.isPublished || quiz.status !== "PUBLISHED") {
+  if ((!quiz.isPublished || quiz.status !== "PUBLISHED") && !(options?.allowDraft && quiz.status === "DRAFT" && !quiz.isPublished && quiz.questionPool.length)) {
     throw new Error("Quiz must be published before rendering a YouTube video.");
   }
   const selectionSeed = resolveSelectionSeed({

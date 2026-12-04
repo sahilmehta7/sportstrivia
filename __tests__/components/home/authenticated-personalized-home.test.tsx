@@ -17,6 +17,7 @@ function makePayload(overrides?: Partial<PersonalizedHomePayload>): Personalized
         id: "attempt_1",
         title: "IPL Captains Through The Years",
         slug: "ipl-captains-through-the-years",
+        coverImageUrl: null,
         lastPlayedLabel: "Played yesterday",
         streak: 4,
         daysOfWeek: [true, true, false, true, false, false, true],

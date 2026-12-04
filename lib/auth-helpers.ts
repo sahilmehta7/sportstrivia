@@ -1,4 +1,5 @@
 import { auth } from "./auth";
+import { prisma } from "./db";
 import { UserRole } from "@prisma/client";
 import { UnauthorizedError, ForbiddenError } from "./errors";
 
@@ -9,21 +10,29 @@ export async function getCurrentUser() {
 
 export async function requireAuth() {
   const user = await getCurrentUser();
-  if (!user) {
+  if (!user?.id) {
     throw new UnauthorizedError();
   }
   return user;
 }
 
+async function getCurrentRole(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true },
+  });
+  return user?.role;
+}
+
 export async function requireAdmin() {
   const user = await requireAuth();
-  if (user.role !== UserRole.ADMIN) {
+  if ((await getCurrentRole(user.id)) !== UserRole.ADMIN) {
     throw new ForbiddenError("Admin access required");
   }
-  return user;
+  return { ...user, role: UserRole.ADMIN };
 }
 
 export async function isAdmin() {
   const user = await getCurrentUser();
-  return user?.role === UserRole.ADMIN;
+  return user?.id ? (await getCurrentRole(user.id)) === UserRole.ADMIN : false;
 }
