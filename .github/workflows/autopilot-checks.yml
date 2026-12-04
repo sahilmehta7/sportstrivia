@@ -10,6 +10,20 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sportstrivia
+          POSTGRES_PASSWORD: sportstrivia
+          POSTGRES_DB: sportstrivia
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sportstrivia"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgresql://sportstrivia:sportstrivia@localhost:5432/sportstrivia
       DIRECT_URL: postgresql://sportstrivia:sportstrivia@localhost:5432/sportstrivia
@@ -25,5 +39,12 @@ jobs:
       - run: npx prisma validate
       - run: npm run prisma:generate
       - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts
+      - name: Exercise OAuth routes against PostgreSQL
+        env:
+          RUN_AUTOPILOT_OAUTH_POSTGRES_TEST: "1"
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE TABLE "User" (id TEXT PRIMARY KEY, role TEXT NOT NULL)'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/migrations/20261204141000_sportstrivia_oauth_grants/migration.sql
+          npm test -- --runInBand --runTestsByPath tests/autopilot-oauth-postgres.integration.test.ts
       - run: npx next typegen
       - run: npx tsc --noEmit
