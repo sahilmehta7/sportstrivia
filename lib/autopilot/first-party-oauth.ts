@@ -69,6 +69,10 @@ function sign(config: FirstPartyConfig, purpose: string, value: string) {
   return createHmac("sha256", config.secret).update(JSON.stringify([purpose, config.issuer, config.resource, value])).digest("base64url");
 }
 
+export function codeForConsent(config: FirstPartyConfig, signedIntent: string) {
+  return sign(config, "authorization-code", signedIntent);
+}
+
 export function seal(config: FirstPartyConfig, purpose: string, value: string) {
   const encoded = Buffer.from(value).toString("base64url");
   return encoded + "." + sign(config, purpose, encoded);

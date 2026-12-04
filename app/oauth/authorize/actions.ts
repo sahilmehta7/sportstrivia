@@ -14,8 +14,8 @@ export async function decideMcpAccess(form: FormData) {
     throw new Error("Invalid authorization request. Restart sign-in.");
   }
   const intent = unseal(config, "consent", signature);
-  const [owner, digest, expiry] = intent?.split(":") ?? [];
-  if (owner !== user.id || digest !== sha256(fields) || !expiry || Number(expiry) <= Date.now()) {
+  const [owner, digest, expiry, nonce] = intent?.split(":") ?? [];
+  if (owner !== user.id || digest !== sha256(fields) || !nonce || !expiry || !Number.isSafeInteger(Number(expiry)) || Number(expiry) <= Date.now()) {
     throw new Error("Authorization request expired. Restart sign-in.");
   }
   const request = parseAuthorization(config, JSON.parse(fields));
@@ -24,6 +24,6 @@ export async function decideMcpAccess(form: FormData) {
   const decision = form.get("decision");
   if (decision === "deny") redirect(authorizationRedirect(config, request, { error: "access_denied" }));
   if (decision !== "approve") throw new Error("Choose whether to allow the connection.");
-  const code = await issueCode(request, user.id);
+  const code = await issueCode(config, request, user.id, signature);
   redirect(authorizationRedirect(config, request, { code }));
 }

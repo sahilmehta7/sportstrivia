@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { type AuthorizationRequest, type FirstPartyConfig, randomToken, readScopes, seal, sha256, unseal } from "./first-party-oauth";
+import { type AuthorizationRequest, type FirstPartyConfig, codeForConsent, randomToken, readScopes, seal, sha256, unseal } from "./first-party-oauth";
 
 const accessLifetimeSeconds = 3600;
 const refreshLifetimeMs = 30 * 24 * 60 * 60_000;
@@ -9,14 +9,18 @@ async function stillAdmin(ownerId: string) {
   return user?.role === "ADMIN";
 }
 
-export async function issueCode(request: AuthorizationRequest, ownerId: string) {
-  const code = randomToken();
+export async function issueCode(config: FirstPartyConfig, request: AuthorizationRequest, ownerId: string, intent: string) {
+  const code = codeForConsent(config, intent);
+  const codeHash = sha256(code);
   const now = new Date();
-  await prisma.sportstriviaOAuthGrant.create({
-    data: {
+  // Duplicate consent submissions reuse the same one-use code without extending its lifetime.
+  await prisma.sportstriviaOAuthGrant.upsert({
+    where: { codeHash },
+    update: {},
+    create: {
       ownerId, clientId: request.client_id, redirectUri: request.redirect_uri,
       resource: request.resource, scope: request.scope, challenge: request.code_challenge,
-      codeHash: sha256(code), codeExpiresAt: new Date(now.getTime() + 120_000),
+      codeHash, codeExpiresAt: new Date(now.getTime() + 120_000),
     },
   });
   return code;

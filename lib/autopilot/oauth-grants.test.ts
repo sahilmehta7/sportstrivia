@@ -5,7 +5,7 @@ import { checkAccessToken, exchangeCode, issueCode, revokeToken, rotateRefresh }
 
 jest.mock("@/lib/db", () => ({
   prisma: {
-    sportstriviaOAuthGrant: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    sportstriviaOAuthGrant: { upsert: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
     user: { findUnique: jest.fn() },
   },
 }));
@@ -39,12 +39,13 @@ beforeEach(() => {
 });
 
 test("stores a code hash and atomically spends the code using PKCE", async () => {
-  const issued = await issueCode({
+  const issued = await issueCode(config, {
     response_type: "code", client_id: clientId, redirect_uri: redirectUri, resource: config.resource,
     code_challenge: sha256(verifier), code_challenge_method: "S256", state: "state", scope: "sportstrivia:read",
-  }, "admin-1");
-  expect(db.create).toHaveBeenCalledWith(expect.objectContaining({
-    data: expect.objectContaining({ codeHash: sha256(issued), challenge: sha256(verifier) }),
+  }, "admin-1", "signed-consent-intent");
+  expect(db.upsert).toHaveBeenCalledWith(expect.objectContaining({
+    update: {},
+    create: expect.objectContaining({ codeHash: sha256(issued), challenge: sha256(verifier) }),
   }));
   await expect(exchangeCode(config, { ...request, verifier: "b".repeat(43) })).resolves.toBeNull();
   expect(update).not.toHaveBeenCalled();

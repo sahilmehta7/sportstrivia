@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
-import { firstPartyConfig, oauthPaths, parseAuthorization, seal, sha256 } from "@/lib/autopilot/first-party-oauth";
+import { firstPartyConfig, oauthPaths, parseAuthorization, randomToken, seal, sha256 } from "@/lib/autopilot/first-party-oauth";
 import { writeScope } from "@/lib/autopilot/oauth-scopes";
 import { decideMcpAccess } from "./actions";
 
@@ -43,7 +43,7 @@ export default async function AuthorizeMcpPage({
   }
 
   const fields = JSON.stringify(request);
-  const intent = seal(config, "consent", [admin.id, sha256(fields), Date.now() + 5 * 60_000].join(":"));
+  const intent = seal(config, "consent", [admin.id, sha256(fields), Date.now() + 5 * 60_000, randomToken()].join(":"));
   const scopes = request.scope.split(" ");
   return <main className="mx-auto max-w-lg space-y-5 p-8">
     <h1 className="text-2xl font-bold">Connect Sportstrivia Autopilot</h1>
