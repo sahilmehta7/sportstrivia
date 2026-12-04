@@ -24,14 +24,14 @@ async function latestLiveQuiz() {
   }
 }
 
-export async function GET(request: Request) {
+export async function GET() {
   const slug = await latestLiveQuiz();
-  const destination = new URL(slug ? "/quizzes/" + encodeURIComponent(slug) : "/quizzes", request.url);
-  destination.search = new URLSearchParams({
+  const destination = slug ? "/quizzes/" + encodeURIComponent(slug) : "/quizzes";
+  const tracking = new URLSearchParams({
     utm_source: "instagram",
     utm_medium: "organic_social",
     utm_campaign: "quiz_reels",
     utm_content: slug ?? "bio",
   }).toString();
-  return new Response(null, { status: 302, headers: { Location: destination.href, "Cache-Control": "no-store" } });
+  return new Response(null, { status: 302, headers: { Location: destination + "?" + tracking, "Cache-Control": "no-store" } });
 }

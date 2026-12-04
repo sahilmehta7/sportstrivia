@@ -40,7 +40,7 @@ A recurring brief creates one batch per matching local date. A recurring draft h
 
 - Review the full question set in the admin page. Use the existing quiz editor to change questions, then regenerate the preview.
 - The approval is tied to the reviewed revision, the caption and the exact destination. A later edit blocks release. The approval cap is three Reels per brand per IST day.
-- The admin pause switch stops new work and further release steps. An external request already in flight can finish. Cancel posts already accepted by Metricool in its planner.
+- The admin pause switch stops new work and further release steps. The worker still reconciles posts already scheduled with Metricool. An external request already in flight can finish. Cancel posts already accepted by Metricool in its planner.
 - A failed or interrupted release is flagged for manual reconciliation. First check the live quiz and Metricool planner. An ambiguous response can correspond to an accepted post, so the worker does not automatically retry it.
 - An admin can revoke an approval before the worker claims it, or retry preparation for a batch that has never reached website publication. A release can publish the quiz successfully before Metricool accepts the post. The admin page shows the website and social outcomes independently. A receipt without the expected Reel media or Instagram destination is flagged for reconciliation, and its post ID is kept when Metricool provides one.
 - Keep previews in private storage. Use bucket lifecycle or periodic cleanup for superseded and cancelled previews. Public previews are unnecessary because the worker transfers approved media to Metricool using a short-lived URL.

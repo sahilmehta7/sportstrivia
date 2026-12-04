@@ -236,7 +236,11 @@ async function updateSocialStatus() {
 }
 
 async function main() {
-  if (await isAutopilotPaused() || await isRestoreLocked()) return;
+  if (process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED !== "true" || await isRestoreLocked()) return;
+  if (await isAutopilotPaused()) {
+    await updateSocialStatus();
+    return;
+  }
   try {
     await enqueueCalendar();
   } catch {
