@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { firstPartyConfig } from "./first-party-oauth";
 
-export { readScope, writeScope } from "./oauth-scopes";
+export { analyticsScope, operationsScope, publishScope, quizWriteScope, readScope, writeScope } from "./oauth-scopes";
 const tokenSchema = z.object({
   active: z.literal(true),
   iss: z.string(),
