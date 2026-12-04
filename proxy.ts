@@ -87,6 +87,8 @@ function getRateLimitProfile(pathname: string, method: string): {
     return { config: RATE_LIMIT_CONFIG.admin, prefix: "admin" };
   }
 
+  if (pathname.startsWith("/api/mcp/oauth/")) return { config: RATE_LIMIT_CONFIG.auth, prefix: "mcp-oauth" };
+
   if (pathname.startsWith("/api/auth")) {
     const isHighFrequencyReadEndpoint =
       method === "GET" &&
@@ -232,7 +234,8 @@ export default auth(async function proxy(req: NextAuthRequest) {
 
   // MCP uses OAuth bearer tokens and validates Origin in its route handler.
   // Server-to-server clients do not send browser Origin or Referer headers.
-  if (isMutatingMethod && isApiRoute && pathname !== "/api/mcp") {
+  const usesOAuthProtocol = ["/api/mcp", "/api/mcp/oauth/register", "/api/mcp/oauth/token", "/api/mcp/oauth/revoke"].includes(pathname);
+  if (isMutatingMethod && isApiRoute && !usesOAuthProtocol) {
     const origin = req.headers.get("origin");
     const allowedOrigins = getAllowedOrigins(req);
 

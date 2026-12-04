@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-export const writeScope = "sportstrivia:drafts";
-export const readScope = "sportstrivia:read";
+import { firstPartyConfig } from "./first-party-oauth";
+
+export { readScope, writeScope } from "./oauth-scopes";
 const tokenSchema = z.object({
   active: z.literal(true),
   iss: z.string(),
@@ -25,6 +26,7 @@ function httpsUrl(value: string | undefined) {
 }
 
 export function oauthConfig() {
+  if (process.env.SPORTSTRIVIA_MCP_FIRST_PARTY_ENABLED === "true") return firstPartyConfig();
   const resource = httpsUrl(process.env.SPORTSTRIVIA_MCP_RESOURCE);
   const issuerRaw = process.env.SPORTSTRIVIA_MCP_ISSUER;
   const introspectionUrl = httpsUrl(process.env.SPORTSTRIVIA_MCP_INTROSPECTION_URL);
@@ -46,6 +48,10 @@ export function resourceMetadataUrl(resource: string) {
 export async function authorizeMcp(request: Request, config: NonNullable<ReturnType<typeof oauthConfig>>) {
   const token = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token || token.length > 8192) return null;
+  if ("mode" in config) {
+    const { checkAccessToken } = await import("./oauth-grants");
+    return checkAccessToken(config, token);
+  }
   const encode = (value: string) => new URLSearchParams({ value }).toString().slice("value=".length);
   const credentials = Buffer.from(encode(config.clientId) + ":" + encode(config.secret)).toString("base64");
   const response = await fetch(config.introspectionUrl, {

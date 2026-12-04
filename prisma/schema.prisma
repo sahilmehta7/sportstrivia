@@ -1239,3 +1239,26 @@ model AutopilotBatch {
 
   @@index([status, createdAt])
 }
+
+model SportstriviaOAuthGrant {
+  id               String    @id @default(cuid())
+  ownerId          String
+  clientId         String
+  redirectUri      String
+  resource         String
+  scope            String
+  challenge        String
+  codeHash         String    @unique
+  codeExpiresAt    DateTime
+  codeUsedAt       DateTime?
+  accessHash       String?   @unique
+  accessExpiresAt  DateTime?
+  refreshHash      String?   @unique
+  refreshExpiresAt DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([ownerId])
+  @@index([codeExpiresAt])
+  @@index([refreshExpiresAt])
+}
