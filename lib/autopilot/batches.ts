@@ -65,14 +65,14 @@ export function validStandardQuiz(quiz: {
   questions?: Array<{ type?: string; text: string; answers: Array<{ text: string; isCorrect: boolean }> }>;
 }) {
   const questions = quiz.questions ?? [];
-  const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
+  const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
   return (!quiz.playMode || quiz.playMode === "STANDARD") &&
     questions.length >= 3 && questions.length <= 15 &&
     new Set(questions.map(question => normalize(question.text))).size === questions.length &&
     questions.every(question => {
       const choices = question.answers.map(answer => normalize(answer.text));
-      return (!question.type || question.type === "MULTIPLE_CHOICE") &&
-        Boolean(normalize(question.text)) && choices.length >= 2 &&
+      return (!question.type || question.type.toUpperCase() === "MULTIPLE_CHOICE") &&
+        Boolean(normalize(question.text)) && choices.length >= 2 && choices.length <= 4 &&
         choices.every(Boolean) && new Set(choices).size === choices.length &&
         question.answers.filter(answer => answer.isCorrect).length === 1;
     });

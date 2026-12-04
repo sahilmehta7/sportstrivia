@@ -33,7 +33,7 @@ export function oauthConfig() {
   const owner = process.env.SPORTSTRIVIA_MCP_OWNER_SUB;
   const allowedClients = process.env.SPORTSTRIVIA_MCP_ALLOWED_CLIENT_IDS?.split(",")
     .map(value => value.trim()).filter(Boolean);
-  if (!resource || !issuerRaw || !httpsUrl(issuerRaw) || !introspectionUrl ||
+  if (!resource || new URL(resource).pathname !== "/api/mcp" || !issuerRaw || !httpsUrl(issuerRaw) || !introspectionUrl ||
       !clientId || !secret || !owner || !allowedClients?.length) return null;
   return { resource, issuer: issuerRaw, introspectionUrl, clientId, secret, owner, allowedClients };
 }

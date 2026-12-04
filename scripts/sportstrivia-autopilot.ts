@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AutopilotBatch } from "@prisma/client";
+import type { AutopilotBatch, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { isRestoreLocked } from "@/lib/services/restore-lock.service";
@@ -16,6 +16,16 @@ import { calculateVideoMetadataForQuiz } from "../video/calculate-video-metadata
 import { renderQuizVideo } from "../video/render-quiz-video";
 
 const minimumLeadMs = 20 * 60 * 1000;
+
+type ClaimedBatch = AutopilotBatch & { claimUntil: Date };
+
+function leaseWhere(batch: ClaimedBatch, minimumMs = 0): Prisma.AutopilotBatchWhereInput {
+  return {
+    id: batch.id,
+    status: batch.status,
+    claimUntil: { equals: batch.claimUntil, gt: new Date(Date.now() + minimumMs) },
+  };
+}
 
 async function enqueueCalendar() {
   const calendar = process.env.SPORTSTRIVIA_AUTOPILOT_CALENDAR;
@@ -46,19 +56,23 @@ async function claimBatch() {
     data: { status: "QUEUED", claimUntil: null },
   });
   const batch = await prisma.autopilotBatch.findFirst({
-    where: { status: { in: ["QUEUED", "APPROVED"] } },
-    orderBy: [{ status: "desc" }, { createdAt: "asc" }],
+    where: { status: "APPROVED" },
+    orderBy: [{ reelAt: "asc" }, { createdAt: "asc" }],
+  }) ?? await prisma.autopilotBatch.findFirst({
+    where: { status: "QUEUED" },
+    orderBy: { createdAt: "asc" },
   });
   if (!batch) return null;
   const status = batch.status === "APPROVED" ? "RELEASING" : "PREPARING";
+  const claimUntil = new Date(now.getTime() + 30 * 60000);
   const updated = await prisma.autopilotBatch.updateMany({
-    where: { id: batch.id, status: batch.status, attempts: batch.attempts },
-    data: { status, attempts: { increment: 1 }, claimUntil: new Date(now.getTime() + 30 * 60000) },
+    where: { id: batch.id, status: batch.status, updatedAt: batch.updatedAt },
+    data: { status, attempts: { increment: 1 }, claimUntil },
   });
-  return updated.count ? { ...batch, status, attempts: batch.attempts + 1 } as AutopilotBatch : null;
+  return updated.count ? { ...batch, status, claimUntil, attempts: batch.attempts + 1 } satisfies ClaimedBatch : null;
 }
 
-async function generateDraft(batch: AutopilotBatch) {
+async function generateDraft(batch: ClaimedBatch) {
   const input = batchInputSchema.parse(batch.input);
   let candidate: unknown;
   if (input.kind === "import") {
@@ -81,7 +95,7 @@ async function generateDraft(batch: AutopilotBatch) {
   // The quiz and its association are committed together so lease recovery cannot duplicate it.
   const quiz = await importQuizDraft(parsed.data, async (tx, quizId) => {
     const changed = await tx.autopilotBatch.updateMany({
-      where: { id: batch.id, status: "PREPARING", attempts: batch.attempts, quizId: null },
+      where: { ...leaseWhere(batch), quizId: null },
       data: { quizId },
     });
     if (!changed.count) throw new Error("Preparation lease changed.");
@@ -90,7 +104,7 @@ async function generateDraft(batch: AutopilotBatch) {
   return quiz.id;
 }
 
-async function prepare(batch: AutopilotBatch) {
+async function prepare(batch: ClaimedBatch) {
   const quizId = batch.quizId ?? await generateDraft(batch);
   const renderInput = {
     quizId, videoFormat: "shorts" as const, questionLimit: 3, questionTimeLimitSeconds: 7, seed: batch.id,
@@ -122,25 +136,34 @@ async function prepare(batch: AutopilotBatch) {
     if (hashContent(await readDraft(prisma, quizId)) !== contentHash) {
       throw new Error("The draft changed during rendering. Regenerate its preview.");
     }
-    const { bucket, storage } = privateReelBucket();
+    const { bucket, storage } = await privateReelBucket();
     const uploaded = await storage.from(bucket).upload(previewKey, await readFile(output), {
       contentType: "video/mp4", upsert: false,
     });
     if (uploaded.error) throw new Error("The Reel preview upload failed.");
-    await prisma.autopilotBatch.updateMany({
-      where: { id: batch.id, status: "PREPARING", attempts: batch.attempts },
+    const applied = await prisma.autopilotBatch.updateMany({
+      where: leaseWhere(batch),
       data: { status: "REVIEW", previewKey, contentHash, factCheck, claimUntil: null, issue: null },
     });
+    if (!applied.count) await storage.from(bucket).remove([previewKey]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-async function release(batch: AutopilotBatch) {
+async function release(batch: ClaimedBatch) {
   const { quizId, approvedAt, approvedBy, contentHash, previewKey, destination, reelAt, caption } = batch;
   if (!quizId || !approvedAt || !approvedBy || !contentHash || !previewKey || !destination || !reelAt || !caption ||
       reelAt.getTime() - Date.now() < minimumLeadMs) {
     throw new Error("Approval is incomplete or the scheduled Reel time is too close.");
+  }
+  const [reviewer, draft, claim] = await Promise.all([
+    prisma.user.findUnique({ where: { id: approvedBy }, select: { role: true } }),
+    readDraft(prisma, quizId),
+    prisma.autopilotBatch.findFirst({ where: leaseWhere(batch, 240000), select: { id: true } }),
+  ]);
+  if (!claim || reviewer?.role !== "ADMIN" || hashContent(draft) !== contentHash) {
+    throw new Error("The reviewed draft, approval, or worker lease is no longer valid.");
   }
   const publisher = await metricoolPublisher(destination);
   if (await isAutopilotPaused() || await isRestoreLocked()) throw new Error("Release paused.");
@@ -154,7 +177,7 @@ async function release(batch: AutopilotBatch) {
     const quiz = await readDraft(tx, quizId);
     if (hashContent(quiz) !== contentHash) throw new Error("Draft changed after approval. Generate a new preview.");
     const updated = await tx.autopilotBatch.updateMany({
-      where: { id: batch.id, status: "RELEASING", attempts: batch.attempts, sitePublishedAt: null },
+      where: { ...leaseWhere(batch, 60000), sitePublishedAt: null },
       data: { sitePublishedAt: new Date() },
     });
     if (!updated.count) throw new Error("Release lease changed.");
@@ -162,10 +185,20 @@ async function release(batch: AutopilotBatch) {
   }, { isolationLevel: "Serializable" });
 
   if (await isAutopilotPaused() || await isRestoreLocked()) throw new Error("Site quiz is live. Social scheduling was paused.");
-  const postId = await publisher.schedule(reelAt, caption + "\n\nPlay the full quiz via the link in bio.", media);
+  const claimBeforeSend = await prisma.autopilotBatch.findFirst({
+    where: leaseWhere(batch, 60000), select: { id: true },
+  });
+  if (!claimBeforeSend) throw new Error("The release lease expired before scheduling.");
+
+  const result = await publisher.schedule(reelAt, caption + "\n\nPlay the full quiz via the link in bio.", media);
   await prisma.autopilotBatch.updateMany({
-    where: { id: batch.id, status: "RELEASING", attempts: batch.attempts },
-    data: { status: "SCHEDULED", metricoolPostId: postId, claimUntil: null, issue: null },
+    where: leaseWhere(batch),
+    data: {
+      status: result.confirmed ? "SCHEDULED" : "ATTENTION",
+      metricoolPostId: result.id,
+      claimUntil: null,
+      issue: result.confirmed ? null : "Metricool returned a post ID but did not confirm its Instagram destination and Reel media. Check the planner.",
+    },
   });
 }
 
@@ -204,17 +237,25 @@ async function updateSocialStatus() {
 
 async function main() {
   if (await isAutopilotPaused() || await isRestoreLocked()) return;
-  await enqueueCalendar();
-  await updateSocialStatus();
+  try {
+    await enqueueCalendar();
+  } catch {
+    // A calendar configuration problem must not delay already-approved releases.
+    console.error("Sportstrivia recurring calendar could not be processed.");
+    process.exitCode = 1;
+  }
   const batch = await claimBatch();
-  if (!batch) return;
+  if (!batch) {
+    await updateSocialStatus();
+    return;
+  }
   try {
     if (batch.status === "RELEASING") await release(batch);
     else await prepare(batch);
   } catch {
     const retry = batch.status === "PREPARING" && batch.attempts < 3;
     await prisma.autopilotBatch.updateMany({
-      where: { id: batch.id, status: batch.status, attempts: batch.attempts },
+      where: leaseWhere(batch),
       data: {
         status: retry ? "QUEUED" : "ATTENTION",
         issue: batch.status === "RELEASING"
@@ -226,6 +267,7 @@ async function main() {
     console.error("Sportstrivia autopilot batch failed:", batch.id, batch.status);
     process.exitCode = 1;
   }
+  await updateSocialStatus();
 }
 main().catch(() => {
   console.error("Sportstrivia autopilot worker failed before processing a batch.");

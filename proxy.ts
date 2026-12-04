@@ -230,14 +230,15 @@ export default auth(async function proxy(req: NextAuthRequest) {
   const isMutatingMethod = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
   const isApiRoute = pathname.startsWith("/api/");
 
-  if (isMutatingMethod && isApiRoute) {
+  // MCP uses OAuth bearer tokens and validates Origin in its route handler.
+  // Server-to-server clients do not send browser Origin or Referer headers.
+  if (isMutatingMethod && isApiRoute && pathname !== "/api/mcp") {
     const origin = req.headers.get("origin");
     const allowedOrigins = getAllowedOrigins(req);
 
     if (origin) {
       const normalizedOrigin = origin.replace(/\/$/, "");
-      if (!allowedOrigins.has(normalizedOrigin) &&
-          !(pathname === "/api/mcp" && normalizedOrigin === "https://chatgpt.com")) {
+      if (!allowedOrigins.has(normalizedOrigin)) {
         return NextResponse.json(
           { success: false, error: "Invalid request origin", code: "FORBIDDEN_ORIGIN" },
           { status: 403 }

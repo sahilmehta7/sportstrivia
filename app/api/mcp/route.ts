@@ -4,7 +4,7 @@ import { authorizeMcp, oauthConfig, readScope, resourceMetadataUrl, writeScope }
 import { batchInputSchema, editDraft, editDraftSchema, enqueueBatch, requestKeySchema } from "@/lib/autopilot/batches";
 
 export const runtime = "nodejs";
-const protocols = ["2025-06-18", "2025-03-26", "2025-11-25"];
+const protocols = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const noCache = { "Cache-Control": "no-store" };
 const text = (value: unknown, isError = false) => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
@@ -100,17 +100,26 @@ async function readLimitedBody(request: Request) {
   }
 }
 
-export function GET() {
-  return new Response(null, { status: 405, headers: { Allow: "POST" } });
+function connectionError(request: Request, config: ReturnType<typeof oauthConfig>) {
+  if (!config || new URL(request.url).origin !== new URL(config.resource).origin) {
+    return new Response(null, { status: 404, headers: noCache });
+  }
+  const origin = request.headers.get("origin");
+  if (origin && ![new URL(config.resource).origin, "https://chatgpt.com"].includes(origin)) {
+    return new Response(null, { status: 403, headers: noCache });
+  }
+  return null;
+}
+
+export function GET(request: Request) {
+  return connectionError(request, oauthConfig()) ??
+    new Response(null, { status: 405, headers: { ...noCache, Allow: "POST" } });
 }
 
 export async function POST(request: Request) {
   const config = oauthConfig();
-  if (!config) return new Response(null, { status: 404 });
-  const origin = request.headers.get("origin");
-  if (origin && ![new URL(config.resource).origin, "https://chatgpt.com"].includes(origin)) {
-    return new Response(null, { status: 403 });
-  }
+  const rejected = connectionError(request, config);
+  if (rejected || !config) return rejected ?? new Response(null, { status: 404, headers: noCache });
   let principal;
   try {
     principal = await authorizeMcp(request, config);
@@ -118,14 +127,18 @@ export async function POST(request: Request) {
     return new Response(null, { status: 503, headers: noCache });
   }
   if (!principal) {
+    const error = request.headers.has("authorization") ? 'error="invalid_token", ' : "";
     return new Response(null, {
       status: 401,
-      headers: { ...noCache, "WWW-Authenticate": 'Bearer resource_metadata="' + resourceMetadataUrl(config.resource) + '"' },
+      headers: {
+        ...noCache,
+        "WWW-Authenticate": 'Bearer ' + error + 'resource_metadata="' + resourceMetadataUrl(config.resource) + '"',
+      },
     });
   }
   const version = request.headers.get("mcp-protocol-version");
   if (version && !protocols.includes(version)) return new Response(null, { status: 400 });
-  if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") {
+  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     return new Response(null, { status: 415 });
   }
   let parsed;

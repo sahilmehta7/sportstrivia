@@ -8,14 +8,17 @@ export function instagramDestination() {
   return { brand, handle, key: brand + ":" + handle };
 }
 
-export function privateReelBucket() {
+export async function privateReelBucket() {
   const bucket = process.env.SPORTSTRIVIA_REEL_BUCKET;
   if (!bucket) throw new Error("Private Reel bucket is missing.");
-  return { bucket, storage: getSupabaseServiceRoleClient().storage };
+  const { storage } = getSupabaseServiceRoleClient();
+  const { data, error } = await storage.getBucket(bucket);
+  if (error || !data || data.public !== false) throw new Error("Reel storage must be a private bucket.");
+  return { bucket, storage };
 }
 
 export async function signedReel(key: string, seconds: number) {
-  const { bucket, storage } = privateReelBucket();
+  const { bucket, storage } = await privateReelBucket();
   const { data, error } = await storage.from(bucket).createSignedUrl(key, seconds);
   if (error || !data) throw new Error("Could not sign the Reel preview.");
   return data.signedUrl;
@@ -88,10 +91,19 @@ export async function metricoolPublisher(expected: string) {
         instagramData: { type: "REEL", autoPublish: true, showReelOnFeed: true },
       } });
       if (!response.ok) throw new Error("Metricool scheduling needs reconciliation before retry.");
-      const scheduled = z.object({ data: z.object({ id: z.coerce.string().regex(/^\d+$/), media: z.array(z.string()).min(1) }) })
-        .safeParse(await response.json());
-      if (!scheduled.success) throw new Error("Metricool did not return a verifiable post ID.");
-      return scheduled.data.data.id;
+      const body = await response.json();
+      const receipt = z.object({ data: z.object({ id: z.coerce.string().regex(/^\d+$/) }) }).safeParse(body);
+      if (!receipt.success) throw new Error("Metricool did not return a verifiable post ID.");
+      const details = z.object({ data: z.object({
+        media: z.array(z.string()),
+        providers: z.array(z.object({ network: z.string() })),
+      }) }).safeParse(body);
+      return {
+        id: receipt.data.data.id,
+        confirmed: details.success && details.data.data.media.includes(media) &&
+          details.data.data.providers.length === 1 &&
+          details.data.data.providers[0]?.network.toLowerCase() === "instagram",
+      };
     },
     async status(postId: string) {
       if (!/^\d+$/.test(postId)) throw new Error("Bad Metricool post ID.");

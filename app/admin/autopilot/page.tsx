@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/db";
 import { isAutopilotPaused } from "@/lib/autopilot/batches";
 import { instagramDestination, signedReel } from "@/lib/autopilot/publishing";
-import { approveAutopilotBatch, regenerateAutopilotPreview, setAutopilotPaused } from "./actions";
+import { approveAutopilotBatch, regenerateAutopilotPreview, revokeAutopilotApproval, setAutopilotPaused } from "./actions";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +22,7 @@ export default async function AutopilotPage() {
           orderBy: { order: "asc" },
           select: { question: { select: {
             id: true, questionText: true, explanation: true,
-            answers: { where: { isCorrect: true }, select: { answerText: true } },
+            answers: { orderBy: { displayOrder: "asc" }, select: { id: true, answerText: true, isCorrect: true } },
           } } },
         } },
       }) : null,
@@ -50,6 +50,14 @@ export default async function AutopilotPage() {
         {batch.sitePublishedAt && quiz && <Link className="underline" href={"/quizzes/" + quiz.slug}>Open live quiz</Link>}
         {batch.metricoolPostId && <p>Metricool post {batch.metricoolPostId}</p>}
         {batch.socialUrl && <a className="underline" href={batch.socialUrl}>Open Instagram Reel</a>}
+        {batch.status === "APPROVED" && <form action={revokeAutopilotApproval}>
+          <input type="hidden" name="batchId" value={batch.id} />
+          <button className="rounded border px-3 py-2">Revoke approval</button>
+        </form>}
+        {batch.status === "ATTENTION" && !batch.sitePublishedAt && !batch.metricoolPostId && <form action={regenerateAutopilotPreview}>
+          <input type="hidden" name="batchId" value={batch.id} />
+          <button className="rounded border px-3 py-2">Retry preparation</button>
+        </form>}
         {batch.status === "REVIEW" && quiz && <>
           <Link className="underline" href={"/admin/quizzes/" + quiz.id + "/edit"}>Edit quiz</Link>
           <details>
@@ -60,7 +68,12 @@ export default async function AutopilotPage() {
                 const info = check && typeof check === "object" && !Array.isArray(check) ? check : null;
                 return <li key={question.id}>
                   <p>{question.questionText}</p>
-                  <p>{question.answers.map(answer => answer.answerText).join(", ")}. {question.explanation}</p>
+                  <ul className="list-disc pl-5">
+                    {question.answers.map(answer => <li key={answer.id}>
+                      {answer.answerText}{answer.isCorrect ? " (correct)" : ""}
+                    </li>)}
+                  </ul>
+                  {question.explanation && <p>{question.explanation}</p>}
                   <p>{typeof info?.verdict === "string" ? info.verdict : "Manual verification needed"}. {typeof info?.note === "string" && info.note}</p>
                   {Array.isArray(info?.sources) && info.sources.map((url, index) => typeof url === "string" &&
                     url.startsWith("https://") && <p key={index}><a className="underline" href={url} target="_blank" rel="noreferrer">Source {index + 1}</a></p>)}
@@ -73,9 +86,10 @@ export default async function AutopilotPage() {
             <input type="hidden" name="batchId" value={batch.id} />
             <button className="rounded border px-3 py-2">Regenerate preview after edits</button>
           </form>
-          {!paused && target && preview && batch.contentHash && <form action={approveAutopilotBatch} className="flex max-w-lg flex-col gap-2">
+          {!paused && target && preview && batch.contentHash && batch.previewKey && <form action={approveAutopilotBatch} className="flex max-w-lg flex-col gap-2">
             <input type="hidden" name="batchId" value={batch.id} />
             <input type="hidden" name="contentHash" value={batch.contentHash} />
+            <input type="hidden" name="previewKey" value={batch.previewKey} />
             <input type="hidden" name="destination" value={target.key} />
             <label>Instagram caption<textarea className="block w-full rounded border p-2" name="caption" required maxLength={1800} /></label>
             <p>Caption ends with “Play the full quiz via the link in bio.”</p>
