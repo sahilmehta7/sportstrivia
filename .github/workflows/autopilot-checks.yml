@@ -2,7 +2,7 @@ name: Sportstrivia autopilot checks
 on:
   pull_request:
   push:
-    branches: [codex/sportstrivia-autopilot]
+    branches: [codex/sportstrivia-autopilot, codex/sportstrivia-google-mcp]
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +24,6 @@ jobs:
       - run: npm ci
       - run: npx prisma validate
       - run: npm run prisma:generate
-      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts
+      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts
       - run: npx next typegen
       - run: npx tsc --noEmit
