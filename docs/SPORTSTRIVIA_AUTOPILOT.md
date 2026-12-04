@@ -1,6 +1,6 @@
 # Sportstrivia Autopilot
 
-The Codex connector can list batches, create standard quiz drafts from a brief or quiz JSON, and edit draft titles and descriptions. The connector can also search and read website quizzes and edit questions, SEO, or cover art on unpublished drafts. The worker prepares a draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
+The Codex connector supports scoped quiz lifecycle, analytics, and diagnostics tools. Direct `create_quiz` and `generate_quiz` create unpublished website drafts without creating an Autopilot batch or Reel. The separate queue tools remain available for the review-oriented Autopilot/Reels workflow. The worker prepares a queued draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
 
 ## Production deployments
 
@@ -33,6 +33,14 @@ Vercel preview and development builds skip automatic migrations. To test a migra
 | `SPORTSTRIVIA_METRICOOL_USER_ID`, `SPORTSTRIVIA_METRICOOL_TOKEN` | Worker | Metricool API access. Prefer a dedicated provider identity with access limited to the Sportstrivia brand. |
 | `SPORTSTRIVIA_FACT_CHECK_MODEL` | Worker | Optional web fact-check model |
 | `SPORTSTRIVIA_AUTOPILOT_CALENDAR` | Worker | Optional JSON array of recurring drafts |
+| `OPENAI_API_KEY` | Web/worker | Required by the direct quiz generator and Autopilot quiz generation |
+| `GEMINI_API_KEY` | Web | Required by the cover generator; absence is reported as a configuration blocker for cover generation |
+
+## MCP scopes and safety
+
+The connector uses least-privilege scopes: `sportstrivia:read` for reads and validation, `sportstrivia:drafts` for the existing Autopilot draft editor, `sportstrivia:quiz-write` for direct quiz creation/generation/editing, `sportstrivia:publish` for website publish/unpublish/schedule, `sportstrivia:analytics` for analytics, and `sportstrivia:operations` for health and job diagnostics. The first-party consent page lists each requested capability separately. Direct create and generate requests require an 8–80 character request ID and retain a 24-hour idempotency record. Mutating quiz operations require the latest revision hash; publish, unpublish, and schedule also require the literal confirmation `PUBLISH`, `UNPUBLISH`, or `SCHEDULE`. Website scheduling does not schedule social content.
+
+The production worker remains a separate Node 24 process. The health tools intentionally report it as unverified until a deployment and heartbeat are established. Do not set `SPORTSTRIVIA_AUTOPILOT_ENABLED=true` until the worker, generator credentials, pause policy, and a staging run are verified. Enabling it only permits queue processing; it does not approve or publish existing content.
 
 ## Connect with the existing Google login
 
