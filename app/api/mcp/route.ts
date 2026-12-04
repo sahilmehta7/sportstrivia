@@ -46,8 +46,10 @@ function objectSchema(properties: Record<string, unknown>, required: string[] = 
   return { type: "object", properties, required, additionalProperties: false };
 }
 const string = { type: "string" };
-const quizRef = { quizId: string };
-const revisionRef = { ...quizRef, contentHash: string };
+const entityId = { type: "string", pattern: "^[a-z0-9]{10,40}$" };
+const requestId = { type: "string", pattern: "^[A-Za-z0-9_-]{8,80}$" };
+const quizRef = { quizId: entityId };
+const revisionRef = { ...quizRef, contentHash: { type: "string", pattern: "^[a-f0-9]{64}$" } };
 const revisionFields = ["quizId", "contentHash"];
 
 const editorialTools = [
@@ -150,7 +152,7 @@ const tools = [
     inputSchema: {
       type: "object",
       properties: {
-        requestId: { type: "string", pattern: "^[A-Za-z0-9_-]{8,80}$" },
+        requestId,
         input: { oneOf: [quizBrief, {
           type: "object", properties: { kind: { const: "import" }, quiz: { type: "object" } },
           required: ["kind", "quiz"], additionalProperties: false,
@@ -164,11 +166,28 @@ const tools = [
   },
   ...editorialTools,
   { name: "create_quiz", description: "Create an unpublished standard quiz directly from supplied questions without starting Autopilot or Reel generation.", scope: quizWriteScope, inputSchema: objectSchema({ requestId: { type: "string", pattern: "^[A-Za-z0-9_-]{8,80}$" }, quiz: { type: "object" } }, ["requestId", "quiz"]), annotations: { idempotentHint: true, openWorldHint: false } },
-  { name: "generate_quiz", description: "Generate and save an unpublished quiz directly. This does not create a Reel or Autopilot batch.", scope: quizWriteScope, inputSchema: objectSchema({ requestId: string, topic: { type: "string", minLength: 3, maxLength: 160 }, sport: { type: "string", minLength: 2, maxLength: 50 }, difficulty: { enum: ["EASY", "MEDIUM", "HARD"] }, numQuestions: { type: "integer", minimum: 3, maximum: 15 }, instructions: { type: "string", maxLength: 1000 } }, ["requestId", "topic", "sport", "difficulty", "numQuestions"]), annotations: { idempotentHint: true, openWorldHint: true } },
+  { name: "generate_quiz", description: "Generate and save an unpublished quiz directly. This does not create a Reel or Autopilot batch.", scope: quizWriteScope, inputSchema: objectSchema({ requestId, topic: quizBrief.properties.topic, sport: quizBrief.properties.sport, difficulty: quizBrief.properties.difficulty, numQuestions: quizBrief.properties.numQuestions, instructions: { type: "string", maxLength: 1000 } }, ["requestId", "topic", "sport", "difficulty", "numQuestions"]), annotations: { idempotentHint: true, openWorldHint: true } },
   { name: "update_quiz", description: "Update quiz metadata and SEO using the latest content hash.", scope: quizWriteScope, inputSchema: objectSchema({ ...revisionRef, title: string, description: { type: ["string", "null"] }, sport: string, difficulty: { enum: ["EASY", "MEDIUM", "HARD"] }, seoTitle: string, seoDescription: string, seoKeywords: { type: "array", items: string } }, revisionFields), annotations: { idempotentHint: false, openWorldHint: false } },
-  { name: "add_quiz_questions", description: "Add multiple-choice questions to an unpublished fixed standard quiz using its latest content hash.", scope: quizWriteScope, inputSchema: objectSchema({ ...revisionRef, questions: { type: "array", minItems: 1, maxItems: 15 } }, [...revisionFields, "questions"]), annotations: { idempotentHint: false, openWorldHint: false } },
+  {
+    name: "add_quiz_questions",
+    description: "Add multiple-choice questions to an unpublished fixed standard quiz using its latest content hash.",
+    scope: quizWriteScope,
+    inputSchema: objectSchema({
+      ...revisionRef,
+      questions: { type: "array", minItems: 1, maxItems: 15, items: objectSchema({
+        text: { type: "string", minLength: 1, maxLength: 400 },
+        difficulty: quizBrief.properties.difficulty,
+        hint: { type: ["string", "null"], minLength: 1, maxLength: 400 },
+        explanation: { type: ["string", "null"], minLength: 1, maxLength: 1200 },
+        answers: { type: "array", minItems: 2, maxItems: 4, items: objectSchema({
+          text: { type: "string", minLength: 1, maxLength: 250 }, isCorrect: { type: "boolean" },
+        }, ["text", "isCorrect"]) },
+      }, ["text", "answers"]) },
+    }, [...revisionFields, "questions"]),
+    annotations: { idempotentHint: false, openWorldHint: false },
+  },
   { name: "remove_quiz_questions", description: "Remove selected question pool entries from an unpublished quiz, retaining at least three questions.", scope: quizWriteScope, inputSchema: objectSchema({ ...revisionRef, poolIds: { type: "array", minItems: 1, maxItems: 15, items: string } }, [...revisionFields, "poolIds"]), annotations: { idempotentHint: false, openWorldHint: false } },
-  { name: "validate_quiz", description: "Validate quiz structure, duplicate questions, answer quality, and basic SEO readiness.", scope: readScope, inputSchema: objectSchema({ quizId: string }, ["quizId"]), annotations: { readOnlyHint: true } },
+  { name: "validate_quiz", description: "Validate quiz structure and optionally request a source-backed factual review from the configured provider.", scope: readScope, inputSchema: objectSchema({ ...quizRef, factCheck: { type: "boolean", default: false } }, ["quizId"]), annotations: { readOnlyHint: true, openWorldHint: true } },
   { name: "publish_quiz", description: "Publish a validated quiz after an explicit PUBLISH confirmation and current revision hash.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, confirmation: { const: "PUBLISH" } }, [...revisionFields, "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
   { name: "unpublish_quiz", description: "Take a quiz offline after an explicit UNPUBLISH confirmation and current revision hash.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, confirmation: { const: "UNPUBLISH" } }, [...revisionFields, "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
   { name: "schedule_quiz", description: "Set future website play availability with explicit SCHEDULE confirmation. Quiz metadata may appear in Coming Soon before that time.", scope: publishScope, inputSchema: objectSchema({ ...revisionRef, publishAt: { type: "string", format: "date-time" }, confirmation: { const: "SCHEDULE" } }, [...revisionFields, "publishAt", "confirmation"]), annotations: { destructiveHint: false, openWorldHint: true } },
@@ -179,6 +198,15 @@ const tools = [
   { name: "get_autopilot_status", description: "Report Autopilot enablement, pause state, queue counts, generator configuration, and worker verification limits.", scope: operationsScope, inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
   { name: "get_job_status", description: "Read the status of your quiz generation job or Autopilot batch by ID.", scope: operationsScope, inputSchema: objectSchema({ jobId: string }, ["jobId"]), annotations: { readOnlyHint: true } },
 ];
+
+function validationMessage(error: z.ZodError) {
+  return error.issues.map(issue => {
+    const field = issue.path.join(".") || "arguments";
+    if (issue.code === "too_small") return field + ": minimum " + issue.minimum;
+    if (issue.code === "too_big") return field + ": maximum " + issue.maximum;
+    return field + ": " + issue.code;
+  }).join("; ").slice(0, 400);
+}
 
 function rpc(id: string | number | null, result: unknown) {
   return Response.json({ jsonrpc: "2.0", id, result }, { headers: noCache });
@@ -346,7 +374,7 @@ export async function POST(request: Request) {
     const code = error instanceof z.ZodError ? "VALIDATION_ERROR" : expected ? error.code : "INTERNAL_ERROR";
     console.error(JSON.stringify({ event: "mcp_tool_error", tool: tool.name, reference, code }));
     const message = expected ? error.message
-      : error instanceof z.ZodError ? error.issues.map(issue => issue.path.join(".") + ": " + issue.code).join("; ").slice(0, 400)
+      : error instanceof z.ZodError ? validationMessage(error)
       : "The tool could not complete the request. Use the reference when reporting this error.";
     return rpc(id, text({ error: message, code, reference,
       ...(error instanceof mcpTools.McpServiceError && error.jobId ? { jobId: error.jobId } : {}),

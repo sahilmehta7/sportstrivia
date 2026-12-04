@@ -11,7 +11,7 @@ const reportSchema = z.object({
 
 type Claim = { questionId: string; question: string; answer: string; explanation: string | null };
 
-export async function checkQuizFacts(claims: Claim[]) {
+export async function checkQuizFacts(claims: Claim[], timeoutMs = 180_000) {
   const model = process.env.SPORTSTRIVIA_FACT_CHECK_MODEL;
   const key = process.env.OPENAI_API_KEY;
   if (!model || !key) return { status: "manual_review", checks: [] };
@@ -19,7 +19,7 @@ export async function checkQuizFacts(claims: Claim[]) {
     const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(180000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: "error",
       body: JSON.stringify({
         model, store: false, tools: [{ type: "web_search" }], tool_choice: "required", include: ["web_search_call.action.sources"],

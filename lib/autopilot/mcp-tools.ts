@@ -6,6 +6,8 @@ import { createBackgroundTask } from "@/lib/services/background-task.service";
 import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
 import { importQuizDraft, parseQuizImport } from "@/lib/services/quiz-import.service";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
+import { isSupabaseConfigured } from "@/lib/supabase";
+import { checkQuizFacts } from "./fact-check";
 import { hashContent, matchesQuizRevision, quizRevisionHash, readQuizRevision, validStandardQuiz } from "./batches";
 
 const id = z.string().regex(/^[a-z0-9]{10,40}$/);
@@ -29,7 +31,7 @@ export const updateQuizSchema = revision.extend({
 }).strict().refine(value => Object.keys(value).some(key => !["quizId", "contentHash"].includes(key)), "At least one quiz field is required.");
 export const addQuestionsSchema = revision.extend({ questions: z.array(questionInput).min(1).max(15) }).strict();
 export const removeQuestionsSchema = revision.extend({ poolIds: z.array(id).min(1).max(15) }).strict();
-export const validateQuizSchema = z.object({ quizId: id }).strict();
+export const validateQuizSchema = z.object({ quizId: id, factCheck: z.boolean().default(false) }).strict();
 export const publishQuizSchema = revision.extend({ confirmation: z.literal("PUBLISH") }).strict();
 export const unpublishQuizSchema = revision.extend({ confirmation: z.literal("UNPUBLISH") }).strict();
 export const scheduleQuizSchema = revision.extend({ publishAt: z.string().datetime({ offset: true }), confirmation: z.literal("SCHEDULE") }).strict();
@@ -238,7 +240,16 @@ function validateRevision(quiz: Quiz) {
 export async function validateQuiz(input: z.infer<typeof validateQuizSchema>) {
   const quiz = await readQuizRevision(prisma, input.quizId);
   if (!quiz) throw new NotFoundError("Quiz not found.");
-  return validateRevision(quiz);
+  const validation = validateRevision(quiz);
+  if (!input.factCheck || !validation.valid) return validation;
+  const report = await checkQuizFacts(quiz.questionPool.map(({ id, question }) => ({
+    questionId: id,
+    question: question.questionText,
+    answer: question.answers.find(answer => answer.isCorrect)!.answerText,
+    explanation: question.explanation,
+  })), 40_000);
+  return { ...validation, factCheck: report,
+    valid: validation.valid && !report.checks.some(check => check.verdict === "contradicted") };
 }
 
 function releaseQuiz(input: Revision, startTime: Date | null) {
@@ -330,6 +341,7 @@ export async function getSystemHealth() {
     ok: database, database,
     quizGeneratorConfigured: Boolean(process.env.OPENAI_API_KEY),
     coverGeneratorConfigured: Boolean(process.env.GEMINI_API_KEY),
+    coverStorageConfigured: isSupabaseConfigured(),
   };
 }
 

@@ -81,4 +81,13 @@ jobs:
         run: |
           npm test -- --runInBand --runTestsByPath tests/autopilot-oauth-postgres.integration.test.ts
       - run: npx next typegen
+      - name: Exercise quiz lifecycle against isolated PostgreSQL
+        env:
+          RUN_MCP_LIFECYCLE_POSTGRES_TEST: "1"
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sportstrivia_lifecycle'
+          export DATABASE_URL="${DATABASE_URL%/*}/sportstrivia_lifecycle"
+          export DIRECT_URL="$DATABASE_URL"
+          npx prisma db push
+          npm test -- --runInBand --runTestsByPath tests/mcp-quiz-lifecycle-postgres.integration.test.ts
       - run: npx tsc --noEmit
