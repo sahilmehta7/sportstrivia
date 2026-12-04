@@ -1,0 +1,29 @@
+name: Sportstrivia autopilot checks
+on:
+  pull_request:
+  push:
+    branches: [codex/sportstrivia-autopilot]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://sportstrivia:sportstrivia@localhost:5432/sportstrivia
+      DIRECT_URL: postgresql://sportstrivia:sportstrivia@localhost:5432/sportstrivia
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx prisma validate
+      - run: npm run prisma:generate
+      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts
+      - run: npx next typegen
+      - run: npx tsc --noEmit
