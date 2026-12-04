@@ -3,7 +3,7 @@ import { headers } from "next/headers";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
 import { firstPartyConfig, oauthPaths, parseAuthorization, randomToken, seal, sha256 } from "@/lib/autopilot/first-party-oauth";
-import { writeScope } from "@/lib/autopilot/oauth-scopes";
+import { analyticsScope, operationsScope, publishScope, quizWriteScope, writeScope } from "@/lib/autopilot/oauth-scopes";
 import { decideMcpAccess } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +51,10 @@ export default async function AuthorizeMcpPage({
     <ul className="list-disc space-y-1 pl-5">
       {scopes.includes("sportstrivia:read") && <li>Search and read quizzes and review batches.</li>}
       {scopes.includes(writeScope) && <li>Create and edit unpublished drafts, SEO and cover art.</li>}
+      {scopes.includes(quizWriteScope) && <li>Create, generate, validate, and edit quiz drafts without social publishing.</li>}
+      {scopes.includes(publishScope) && <li>Publish, unpublish, or schedule website quizzes.</li>}
+      {scopes.includes(analyticsScope) && <li>Read quiz and search analytics.</li>}
+      {scopes.includes(operationsScope) && <li>Read system, Autopilot, and job health.</li>}
     </ul>
     <p className="break-all text-sm">Return to {request.redirect_uri}</p>
     <form action={decideMcpAccess} className="flex gap-3">
