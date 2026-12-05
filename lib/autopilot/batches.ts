@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
+import { BadRequestError, ConflictError } from "@/lib/errors";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
 import { parseQuizImport } from "@/lib/services/quiz-import.service";
 
@@ -28,11 +29,14 @@ export async function isAutopilotPaused() {
 
 export async function enqueueBatch(requestedBy: string, key: string, input: BatchInput) {
   await assertRestoreUnlocked();
-  if (await isAutopilotPaused()) throw new Error("Autopilot is paused.");
+  if (process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED !== "true") {
+    throw new ConflictError("Autopilot is disabled. Use create_quiz or generate_quiz for a website-only draft.");
+  }
+  if (await isAutopilotPaused()) throw new ConflictError("Autopilot is paused. Check Content → Autopilot.");
   if (input.kind === "import") {
     const parsed = parseQuizImport(input.quiz);
     if (!parsed.success || !validStandardQuiz(parsed.data) || parsed.data.questions?.some(question => question.answers.some(answer => answer.imageUrl))) {
-      throw new Error("Provide a valid standard quiz with 3–15 multiple-choice questions.");
+      throw new BadRequestError("Provide a valid standard quiz with 3–15 multiple-choice questions without answer images.");
     }
   }
   const requestKey = createHash("sha256").update(JSON.stringify([requestedBy, key])).digest("hex");
@@ -43,7 +47,7 @@ export async function enqueueBatch(requestedBy: string, key: string, input: Batc
     select: { id: true, status: true, input: true },
   });
   if (hashContent(row.input) !== hashContent(input)) {
-    throw new Error("That request ID already belongs to different content.");
+    throw new ConflictError("That request ID already belongs to different content.");
   }
   return { id: row.id, status: row.status };
 }
@@ -135,12 +139,12 @@ export const editDraftSchema = z.object({
 
 export async function editDraft(input: z.infer<typeof editDraftSchema>) {
   await assertRestoreUnlocked();
-  if (await isAutopilotPaused()) throw new Error("Autopilot is paused.");
+  if (await isAutopilotPaused()) throw new ConflictError("Autopilot is paused. Check Content → Autopilot.");
   return prisma.$transaction(async tx => {
     const current = await tx.autopilotBatch.findUnique({ where: { id: input.batchId } });
     if (!current?.quizId || current.status !== "REVIEW" || current.contentHash !== input.contentHash ||
         !matchesQuizRevision(await readDraft(tx, current.quizId), input.contentHash)) {
-      throw new Error("The draft version changed or is no longer editable.");
+      throw new ConflictError("The draft version changed or is no longer editable.");
     }
     await tx.quiz.update({
       where: { id: current.quizId },

@@ -118,7 +118,6 @@ type Quiz = NonNullable<Awaited<ReturnType<typeof readQuizRevision>>>;
 
 async function assertEditorAvailable() {
   await assertRestoreUnlocked();
-  if (await isAutopilotPaused()) throw new ConflictError("Autopilot is paused.");
 }
 
 async function editableRevision(db: Pick<Prisma.TransactionClient, "quiz" | "autopilotBatch">, input: Revision) {
@@ -135,6 +134,7 @@ async function editableRevision(db: Pick<Prisma.TransactionClient, "quiz" | "aut
   if (!matchesQuizRevision(quiz, input.contentHash)) {
     throw new ConflictError("The quiz changed. Read it again before editing.");
   }
+  if (batch && await isAutopilotPaused()) throw new ConflictError("Autopilot is paused.");
   return { quiz, batch };
 }
 

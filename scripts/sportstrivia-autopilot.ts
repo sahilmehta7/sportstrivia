@@ -236,7 +236,15 @@ async function updateSocialStatus() {
 }
 
 async function main() {
-  if (process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED !== "true" || await isRestoreLocked()) return;
+  if (await isRestoreLocked()) return;
+  const enabled = process.env.SPORTSTRIVIA_AUTOPILOT_ENABLED === "true";
+  const heartbeat = JSON.stringify({ at: new Date().toISOString(), enabled, generatorConfigured: Boolean(process.env.OPENAI_API_KEY) });
+  await prisma.appSettings.upsert({
+    where: { key: "autopilot.workerHeartbeat" },
+    create: { key: "autopilot.workerHeartbeat", category: "autopilot", value: heartbeat },
+    update: { value: heartbeat },
+  });
+  if (!enabled) return;
   if (await isAutopilotPaused()) {
     await updateSocialStatus();
     return;

@@ -83,6 +83,7 @@ async function truncateAllRestorableTables(db: PrismaLike): Promise<void> {
   const quoted = BACKUP_TABLES
     .filter((table) => !RESTORE_EXCLUDED_TABLES.has(table.model))
     .map((table) => `"${table.model}"`)
+    .concat(['"SportstriviaMcpIdempotencyKey"', '"SportstriviaMcpGenerationJob"'])
     .join(", ");
   await db.$executeRawUnsafe(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
 }

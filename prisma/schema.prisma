@@ -1262,3 +1262,34 @@ model SportstriviaOAuthGrant {
   @@index([codeExpiresAt])
   @@index([refreshExpiresAt])
 }
+
+model SportstriviaMcpIdempotencyKey {
+  id        String   @id @default(cuid())
+  ownerId   String
+  operation String
+  keyHash   String   @unique
+  requestHash String
+  response  Json?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+
+  @@index([ownerId, operation, createdAt])
+  @@index([expiresAt])
+}
+
+model SportstriviaMcpGenerationJob {
+  id          String   @id @default(cuid())
+  ownerId     String
+  requestKey  String   @unique
+  requestHash String
+  brief       Json
+  status      String   @default("PENDING")
+  attempts    Int      @default(0)
+  leaseUntil  DateTime?
+  result      Json?
+  errorCode   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, leaseUntil, createdAt])
+}

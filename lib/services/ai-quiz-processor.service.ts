@@ -59,6 +59,7 @@ export async function processAIQuizTask(taskId: string): Promise<void> {
       sport,
       difficulty,
       numQuestions,
+      instructions,
       sourceUrl,
       effectiveTopic,
       quizSport,
@@ -99,7 +100,7 @@ export async function processAIQuizTask(taskId: string): Promise<void> {
     // Build the prompt with placeholders replaced
     const resolvedSport = (quizSport || sport || determineSportFromTopic(resolvedTopic)).trim() || "General";
 
-    const prompt = buildPrompt(
+    const basePrompt = buildPrompt(
       promptTemplate,
       resolvedTopic,
       resolvedSport,
@@ -111,6 +112,9 @@ export async function processAIQuizTask(taskId: string): Promise<void> {
         sourceMaterial,
       }
     );
+    const prompt = typeof instructions === "string" && instructions.trim()
+      ? basePrompt + "\n\nEditorial guidance for the quiz content:\n" + instructions.trim().slice(0, 1000)
+      : basePrompt;
 
     // Build system message based on model type
     const isO1 = aiModel.startsWith("o1");

@@ -1,6 +1,6 @@
 # Sportstrivia Autopilot
 
-The Codex connector can list batches, create standard quiz drafts from a brief or quiz JSON, and edit draft titles and descriptions. The connector can also search and read website quizzes and edit questions, SEO, or cover art on unpublished drafts. The worker prepares a draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
+The Codex connector supports scoped quiz lifecycle, analytics, and diagnostics tools. Direct `create_quiz` and `generate_quiz` create unpublished website drafts without creating an Autopilot batch or Reel. The separate queue tools remain available for the review-oriented Autopilot/Reels workflow. The worker prepares a queued draft, checks its answers if fact checking is configured, and renders a three-question Reel for review. An admin uses **Content → Autopilot** to approve a specific draft, Reel, caption, and Instagram destination. The next worker run publishes the approved quiz and schedules the Reel at the approved IST time. Add `https://www.sportstrivia.in/play/instagram` as the Sportstrivia Instagram bio link. It redirects to the most recent verified live Reel's quiz with analytics tags.
 
 ## Production deployments
 
@@ -18,6 +18,8 @@ Vercel preview and development builds skip automatic migrations. To test a migra
 
 ## Configuration
 
+Run `npm run mcp:generation:run` on a separate Node worker with database access, the current Prisma Client, and `OPENAI_API_KEY`. Schedule it regularly with overlapping invocations disabled and allow up to 15 minutes per run. It processes one durable website-only generation job at a time and does not depend on the Autopilot enable flag or Reel configuration. `generate_quiz` returns a job ID immediately. Poll `get_job_status` with the operations scope to get the draft ID and revision on completion, or a safe failure code. Reusing the same request ID returns the same job. Submit a new request ID to retry a terminal failure. Restoring a backup clears generation jobs and draft-creation receipts.
+
 | Environment variable | Where | Purpose |
 | --- | --- | --- |
 | `SPORTSTRIVIA_AUTOPILOT_ENABLED` | Web and worker | Explicit enable; disabled by default |
@@ -33,6 +35,14 @@ Vercel preview and development builds skip automatic migrations. To test a migra
 | `SPORTSTRIVIA_METRICOOL_USER_ID`, `SPORTSTRIVIA_METRICOOL_TOKEN` | Worker | Metricool API access. Prefer a dedicated provider identity with access limited to the Sportstrivia brand. |
 | `SPORTSTRIVIA_FACT_CHECK_MODEL` | Worker | Optional web fact-check model |
 | `SPORTSTRIVIA_AUTOPILOT_CALENDAR` | Worker | Optional JSON array of recurring drafts |
+| `OPENAI_API_KEY` | Web/worker | Required by the direct quiz generator and Autopilot quiz generation |
+| `GEMINI_API_KEY` | Web | Required by the cover generator; absence is reported as a configuration blocker for cover generation |
+
+## MCP scopes and safety
+
+The connector uses least-privilege scopes: `sportstrivia:read` for reads and validation, `sportstrivia:drafts` for the existing Autopilot draft editor, `sportstrivia:quiz-write` for direct quiz creation/generation/editing, `sportstrivia:publish` for website publish/unpublish/schedule, `sportstrivia:analytics` for analytics, and `sportstrivia:operations` for health and job diagnostics. The first-party consent page lists each requested capability separately. Direct create and generate requests require an 8–80 character request ID and retain a receipt that commits with the draft. A failed or interrupted request can release its reservation without deleting a committed receipt. Mutating quiz operations require the latest revision hash; publish, unpublish, and schedule also require the literal confirmation `PUBLISH`, `UNPUBLISH`, or `SCHEDULE`. A scheduled quiz is eligible for the website’s Coming Soon view and becomes playable at the chosen time. Website scheduling has no social side effects.
+
+The production worker remains a separate Node 24 process. Each invocation records a timestamp, its enable flag, and whether the quiz-generation key is configured. The connector reports the heartbeat as unverified until a worker writes one. Use the database pause switch while confirming the worker deployment and reviewing pending batches before enabling release processing.
 
 ## Connect with the existing Google login
 

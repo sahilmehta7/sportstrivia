@@ -31,7 +31,11 @@ describe("BACKUP_TABLES topic coverage", () => {
       Array.from(prismaSchema.matchAll(/^model\s+(\w+)\s*{/gm)).map((match) => match[1])
     );
     const backupModels = new Set(BACKUP_TABLES.map((table) => table.model));
-    const excludedOperationalModels = new Set(["BackupUploadSession"]);
+    // Restoring operational records could replay releases, revive OAuth grants, or return stale receipts.
+    const excludedOperationalModels = new Set([
+      "BackupUploadSession", "AutopilotBatch", "SportstriviaOAuthGrant", "SportstriviaMcpIdempotencyKey",
+      "SportstriviaMcpGenerationJob",
+    ]);
 
     const missingFromBackup = Array.from(prismaModels)
       .filter((model) => !excludedOperationalModels.has(model))

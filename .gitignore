@@ -55,6 +55,12 @@ next-env.d.ts
 !/prisma/migrations/20260330190000_backup_upload_sessions/migration.sql
 !/prisma/migrations/20260403193000_single_model_interests_cutover/
 !/prisma/migrations/20260403193000_single_model_interests_cutover/migration.sql
+!/prisma/migrations/20261204000000_add_autopilot_batches/
+!/prisma/migrations/20261204000000_add_autopilot_batches/migration.sql
+!/prisma/migrations/20261204141000_sportstrivia_oauth_grants/
+!/prisma/migrations/20261204141000_sportstrivia_oauth_grants/migration.sql
+!/prisma/migrations/20261204150000_mcp_tool_idempotency/
+!/prisma/migrations/20261204150000_mcp_tool_idempotency/migration.sql
 
 # test
 /test-results/
