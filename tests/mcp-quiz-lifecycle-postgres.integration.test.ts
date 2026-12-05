@@ -2,9 +2,13 @@
 import { prisma } from "@/lib/db";
 import {
   addQuizQuestions, addQuestionsSchema, createQuiz, createQuizSchema, publishQuiz, removeQuizQuestions,
-  scheduleQuiz, unpublishQuiz, updateQuiz, validateQuiz,
+  scheduleQuiz, unpublishQuiz, updateQuiz, validateQuiz, generateQuiz, generateQuizSchema, getJobStatus,
 } from "@/lib/autopilot/mcp-tools";
 import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
+import { processNextMcpGeneration } from "@/lib/autopilot/mcp-generation-worker";
+import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
+
+jest.mock("@/lib/services/ai-quiz-processor.service", () => ({ processAIQuizTask: jest.fn() }));
 
 const run = process.env.RUN_MCP_LIFECYCLE_POSTGRES_TEST === "1" ? test : test.skip;
 
@@ -46,6 +50,47 @@ run("creates, retries, edits, schedules, publishes and unpublishes a website-onl
     expect(unpublished.isPublished).toBe(false);
     expect(await prisma.autopilotBatch.count()).toBe(0);
   } finally {
+    await prisma.$disconnect();
+  }
+}, 30_000);
+
+run("queues durable jobs, authorizes external owners and preserves failed job status", async () => {
+  const originalKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "mocked-worker-key";
+  try {
+    const input = generateQuizSchema.parse({
+      requestId: "generation-test", topic: "Football history", sport: "Football", difficulty: "EASY", numQuestions: 3,
+    });
+    const external = "external|owner-without-user-row";
+    const [first, second] = await Promise.all([generateQuiz(external, input), generateQuiz(external, input)]);
+    expect(first).toEqual(second);
+    expect(first.status).toBe("PENDING");
+    expect(processAIQuizTask).not.toHaveBeenCalled();
+    await expect(getJobStatus("different-owner", first)).rejects.toThrow("Job not found");
+    await expect(generateQuiz(external, { ...input, topic: "Different topic" })).rejects.toThrow("different content");
+    jest.mocked(processAIQuizTask).mockRejectedValueOnce(new Error("raw provider error"));
+    await expect(processNextMcpGeneration()).resolves.toBe(first.jobId);
+    await expect(getJobStatus(external, first)).resolves.toMatchObject({
+      id: first.jobId, status: "FAILED", errorCode: "GENERATION_FAILED",
+    });
+    await expect(generateQuiz(external, input)).resolves.toEqual({ jobId: first.jobId, status: "FAILED" });
+
+    const success = await generateQuiz(external, { ...input, requestId: "successful-job" });
+    jest.mocked(processAIQuizTask).mockImplementationOnce(async taskId => {
+      const answers = [{ text: "A", isCorrect: true }, { text: "B", isCorrect: false }];
+      await prisma.adminBackgroundTask.update({ where: { id: taskId }, data: {
+        status: "COMPLETED",
+        result: { quiz: { title: "Generated football quiz", sport: "Football",
+          questions: ["One?", "Two?", "Three?"].map(text => ({ text, answers })) } },
+      } });
+    });
+    await expect(processNextMcpGeneration()).resolves.toBe(success.jobId);
+    await expect(getJobStatus(external, success)).resolves.toMatchObject({
+      status: "COMPLETED", result: { quizId: expect.any(String), contentHash: expect.any(String) },
+    });
+  } finally {
+    if (originalKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = originalKey;
     await prisma.$disconnect();
   }
 }, 30_000);

@@ -2,8 +2,6 @@ import { Difficulty, Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
-import { createBackgroundTask } from "@/lib/services/background-task.service";
-import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
 import { importQuizDraft, parseQuizImport } from "@/lib/services/quiz-import.service";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -112,24 +110,19 @@ export function createQuiz(ownerId: string, input: z.infer<typeof createQuizSche
 }
 
 export async function generateQuiz(ownerId: string, input: z.infer<typeof generateQuizSchema>) {
-  return saveDraftOnce(ownerId, "generate_quiz", input.requestId, input, async () => {
-    if (!process.env.OPENAI_API_KEY) {
-      throw new McpServiceError("Set OPENAI_API_KEY on the web deployment to enable quiz generation.", "GENERATOR_NOT_CONFIGURED");
-    }
-    const { requestId: _requestId, ...brief } = input;
-    const task = await createBackgroundTask({ userId: ownerId, type: "AI_QUIZ_GENERATION", label: "MCP quiz generation", input: brief });
-    await processAIQuizTask(task.id);
-    const finished = await prisma.adminBackgroundTask.findUnique({ where: { id: task.id }, select: { status: true, result: true } });
-    if (finished?.status !== "COMPLETED") {
-      throw new McpServiceError("Quiz generation failed. Check the job status before retrying.", "GENERATION_FAILED", task.id);
-    }
-    const result = z.object({ quiz: z.unknown() }).safeParse(finished.result);
-    const parsed = parseQuizImport(result.success ? result.data.quiz : null);
-    if (!parsed.success || !validStandardQuiz(parsed.data) || parsed.data.questions?.length !== input.numQuestions) {
-      throw new McpServiceError("Generated quiz failed validation. Check the brief and retry.", "GENERATION_INVALID_QUIZ", task.id);
-    }
-    return { quiz: parsed.data, jobId: task.id };
+  await assertRestoreUnlocked();
+  const { requestId, ...brief } = input;
+  const requestKey = hashContent([ownerId, requestId]);
+  const requestHash = hashContent(brief);
+  const jobs = prisma.sportstriviaMcpGenerationJob;
+  const select = { id: true, status: true, requestHash: true } as const;
+  const existing = await jobs.findUnique({ where: { requestKey }, select });
+  const job = existing ?? await jobs.create({ data: { ownerId, requestKey, requestHash, brief }, select }).catch(error => {
+    if (!hasDatabaseCode(error, "P2002")) throw error;
+    return jobs.findUniqueOrThrow({ where: { requestKey }, select });
   });
+  if (job.requestHash !== requestHash) throw new ConflictError("That request ID already belongs to different content.");
+  return { jobId: job.id, status: job.status };
 }
 
 async function changeQuiz(
@@ -369,9 +362,9 @@ export async function getAutopilotStatus() {
 }
 
 export async function getJobStatus(ownerId: string, input: z.infer<typeof jobStatusSchema>) {
-  const generation = await prisma.adminBackgroundTask.findFirst({
-    where: { id: input.jobId, userId: ownerId, type: "AI_QUIZ_GENERATION", label: "MCP quiz generation" },
-    select: { id: true, status: true, createdAt: true, updatedAt: true },
+  const generation = await prisma.sportstriviaMcpGenerationJob.findFirst({
+    where: { id: input.jobId, ownerId },
+    select: { id: true, status: true, attempts: true, result: true, errorCode: true, createdAt: true, updatedAt: true },
   });
   if (generation) return { kind: "quiz-generation", ...generation };
   const batch = await prisma.autopilotBatch.findFirst({

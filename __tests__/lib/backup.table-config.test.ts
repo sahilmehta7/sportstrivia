@@ -34,6 +34,7 @@ describe("BACKUP_TABLES topic coverage", () => {
     // Restoring operational records could replay releases, revive OAuth grants, or return stale receipts.
     const excludedOperationalModels = new Set([
       "BackupUploadSession", "AutopilotBatch", "SportstriviaOAuthGrant", "SportstriviaMcpIdempotencyKey",
+      "SportstriviaMcpGenerationJob",
     ]);
 
     const missingFromBackup = Array.from(prismaModels)

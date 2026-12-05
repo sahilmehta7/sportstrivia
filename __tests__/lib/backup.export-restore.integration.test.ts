@@ -30,6 +30,8 @@ const store: TableStore = {
   CollectionQuiz: [],
   UserCollectionProgress: [],
   AdminBackgroundTask: [],
+  SportstriviaMcpIdempotencyKey: [],
+  SportstriviaMcpGenerationJob: [],
 };
 
 function sortRows(rows: Row[]): Row[] {
@@ -148,6 +150,16 @@ describe("backup export/restore integration for topic + collection models", () =
       store[key] = [];
     }
     jest.clearAllMocks();
+  });
+
+  it("restores an older backup and clears MCP operational records", async () => {
+    const snapshot = await createEncryptedBackupSnapshot();
+    store.SportstriviaMcpIdempotencyKey = [{ id: "later-receipt" }];
+    store.SportstriviaMcpGenerationJob = [{ id: "later-job" }];
+    const report = await restoreBackupFromBuffer({ actorId: "admin-test", fileBuffer: snapshot.encryptedBuffer });
+    expect(report.success).toBe(true);
+    expect(store.SportstriviaMcpIdempotencyKey).toEqual([]);
+    expect(store.SportstriviaMcpGenerationJob).toEqual([]);
   });
 
   it("round-trips new topic/collection/user-state models and fields through backup + restore", async () => {

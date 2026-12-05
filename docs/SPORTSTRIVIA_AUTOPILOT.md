@@ -18,6 +18,8 @@ Vercel preview and development builds skip automatic migrations. To test a migra
 
 ## Configuration
 
+Run `npm run mcp:generation:run` on a separate Node worker with database access, the current Prisma Client, and `OPENAI_API_KEY`. Schedule it regularly with overlapping invocations disabled and allow up to 15 minutes per run. It processes one durable website-only generation job at a time and does not depend on the Autopilot enable flag or Reel configuration. `generate_quiz` returns a job ID immediately. Poll `get_job_status` with the operations scope to get the draft ID and revision on completion, or a safe failure code. Reusing the same request ID returns the same job. Submit a new request ID to retry a terminal failure. Restoring a backup clears generation jobs and draft-creation receipts.
+
 | Environment variable | Where | Purpose |
 | --- | --- | --- |
 | `SPORTSTRIVIA_AUTOPILOT_ENABLED` | Web and worker | Explicit enable; disabled by default |

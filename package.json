@@ -15,6 +15,7 @@
     "video:reels": "tsx scripts/video-render-reels.ts",
     "video:reels:april": "tsx scripts/video-render-reels.ts --plan=april-2026",
     "autopilot:run": "tsx scripts/sportstrivia-autopilot.ts",
+    "mcp:generation:run": "tsx scripts/sportstrivia-mcp-generation.ts",
     "video:tts": "tsx scripts/video-generate-tts.ts",
     "lint": "eslint .",
     "test": "jest",
