@@ -197,7 +197,7 @@ const tools = [
   { name: "get_search_analytics", description: "Return internal search volume and zero-result query counts, optionally filtered by context.", scope: analyticsScope, inputSchema: objectSchema({ context: { enum: ["QUIZ", "TOPIC"] } }), annotations: { readOnlyHint: true } },
   { name: "get_system_health", description: "Check database availability and non-secret generator and Autopilot configuration state.", scope: operationsScope, inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
   { name: "get_autopilot_status", description: "Report Autopilot enablement, pause state, queue counts, generator configuration, and worker verification limits.", scope: operationsScope, inputSchema: objectSchema({}), annotations: { readOnlyHint: true } },
-  { name: "get_job_status", description: "Read the status of your quiz generation job or Autopilot batch by ID.", scope: operationsScope, inputSchema: objectSchema({ jobId: string }, ["jobId"]), annotations: { readOnlyHint: true } },
+  { name: "get_job_status", description: "Read the status of your quiz generation job or Autopilot batch by ID.", scope: quizWriteScope, inputSchema: objectSchema({ jobId: string }, ["jobId"]), annotations: { readOnlyHint: true } },
 ];
 
 function validationMessage(error: z.ZodError) {
@@ -316,8 +316,10 @@ export async function POST(request: Request) {
     });
   }
   if (method === "ping") return rpc(id, {});
+  const canUseTool = (tool: (typeof tools)[number]) => principal.scopes.has(tool.scope) ||
+    (tool.name === "get_job_status" && principal.scopes.has(operationsScope));
   if (method === "tools/list") {
-    return rpc(id, { tools: tools.filter(tool => principal.scopes.has(tool.scope)).map(tool => ({
+    return rpc(id, { tools: tools.filter(canUseTool).map(tool => ({
       name: tool.name, description: tool.description, inputSchema: tool.inputSchema, annotations: tool.annotations,
     })) });
   }
@@ -327,7 +329,7 @@ export async function POST(request: Request) {
   if (!call.success) return rpcError(id, -32602, "Invalid tool call");
   const tool = tools.find(entry => entry.name === call.data.name);
   if (!tool) return rpcError(id, -32602, "Unknown tool");
-  if (!principal.scopes.has(tool.scope)) {
+  if (!canUseTool(tool)) {
     return new Response(null, {
       status: 403,
       headers: { ...noCache, "WWW-Authenticate": 'Bearer error="insufficient_scope", scope="' + tool.scope + '", resource_metadata="' + resourceMetadataUrl(config.resource) + '"' },
@@ -350,7 +352,7 @@ export async function POST(request: Request) {
       case "get_search_analytics": return rpc(id, text(await mcpTools.getSearchAnalytics(mcpTools.searchAnalyticsSchema.parse(args ?? {}))));
       case "get_system_health": return rpc(id, text(await mcpTools.getSystemHealth()));
       case "get_autopilot_status": return rpc(id, text(await mcpTools.getAutopilotStatus()));
-      case "get_job_status": return rpc(id, text(await mcpTools.getJobStatus(principal.subject, mcpTools.jobStatusSchema.parse(args))));
+      case "get_job_status": return rpc(id, text(await mcpTools.getJobStatus(principal.subject, mcpTools.jobStatusSchema.parse(args), principal.scopes.has(operationsScope))));
     }
     if ("execute" in tool && typeof tool.execute === "function") {
       return rpc(id, text(await tool.execute(call.data.arguments)));

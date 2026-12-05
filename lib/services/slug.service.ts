@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { generateSlug } from "@/lib/slug-utils";
 import { ValidationError } from "@/lib/errors";
@@ -33,10 +34,13 @@ function isCacheValid(entity: SlugEntity): boolean {
 /**
  * Get cached existing slugs or fetch from database
  */
-async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
-  if (isCacheValid(entity)) {
+async function getExistingSlugs(entity: SlugEntity, tx?: Prisma.TransactionClient): Promise<Set<string>> {
+  if (!tx && isCacheValid(entity)) {
     return slugCache.get(entity)!.existingSlugs;
   }
+
+  // Transactional lookups must use the same connection and snapshot as the write.
+  const client = tx ?? prisma;
 
   // Fetch all slugs for this entity type
   let slugs: string[] = [];
@@ -44,7 +48,7 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
   switch (entity) {
     case "quiz":
       {
-        const quizzes = await prisma.quiz.findMany({
+        const quizzes = await client.quiz.findMany({
           select: { slug: true },
         });
         slugs = quizzes.map((q) => q.slug);
@@ -53,7 +57,7 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
 
     case "topic":
       {
-        const topics = await prisma.topic.findMany({
+        const topics = await client.topic.findMany({
           select: { slug: true },
         });
         slugs = topics.map((t) => t.slug);
@@ -62,7 +66,7 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
 
     case "tag":
       {
-        const tags = await prisma.quizTag.findMany({
+        const tags = await client.quizTag.findMany({
           select: { slug: true },
         });
         slugs = tags.map((t) => t.slug);
@@ -71,7 +75,7 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
 
     case "collection":
       {
-        const collections = await prisma.collection.findMany({
+        const collections = await client.collection.findMany({
           select: { slug: true },
         });
         slugs = collections.map((c) => c.slug);
@@ -84,10 +88,9 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
 
   const existingSlugs = new Set(slugs);
 
-  slugCache.set(entity, {
-    existingSlugs,
-    lastUpdated: Date.now(),
-  });
+  if (!tx) {
+    slugCache.set(entity, { existingSlugs, lastUpdated: Date.now() });
+  }
 
   return existingSlugs;
 }
@@ -99,7 +102,8 @@ async function getExistingSlugs(entity: SlugEntity): Promise<Set<string>> {
 export async function generateUniqueSlug(
   title: string,
   entity: SlugEntity = "quiz",
-  existingSlug?: string
+  existingSlug?: string,
+  tx?: Prisma.TransactionClient
 ): Promise<string> {
   if (!title) {
     throw new ValidationError("Title is required to generate a slug");
@@ -117,7 +121,7 @@ export async function generateUniqueSlug(
   }
 
   // Get existing slugs (cached)
-  const existingSlugs = await getExistingSlugs(entity);
+  const existingSlugs = await getExistingSlugs(entity, tx);
 
   // Check if base slug is available
   if (!existingSlugs.has(baseSlug)) {

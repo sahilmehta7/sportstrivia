@@ -84,6 +84,7 @@ jobs:
       - name: Exercise quiz lifecycle against isolated PostgreSQL
         env:
           RUN_MCP_LIFECYCLE_POSTGRES_TEST: "1"
+          DB_MAX_CONNECTIONS: "1"
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sportstrivia_lifecycle'
           export DATABASE_URL="${DATABASE_URL%/*}/sportstrivia_lifecycle"

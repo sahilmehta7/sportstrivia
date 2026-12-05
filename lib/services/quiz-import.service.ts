@@ -165,7 +165,7 @@ export async function importQuizDraft(
         const topicName = topicOriginalNameMap.get(normalizedName)!;
         // Use upsert to handle race conditions where topic might be created by another process
         // generateUniqueSlug might be slightly wasteful if topic exists but safe
-        const slug = await generateUniqueSlug(topicName, "topic");
+        const slug = await generateUniqueSlug(topicName, "topic", undefined, tx);
 
         const topic = await tx.topic.upsert({
           where: { name: topicName },
@@ -211,7 +211,7 @@ export async function importQuizDraft(
         canonicalSportName = existingRoot.name; // preserve canonical casing
       } else {
         // Use upsert for safety against race conditions
-        const slug = await generateUniqueSlug(sportToResolve, "topic");
+        const slug = await generateUniqueSlug(sportToResolve, "topic", undefined, tx);
         const rootTopic = await tx.topic.upsert({
           where: { name: sportToResolve },
           update: {}, // exists, do nothing
