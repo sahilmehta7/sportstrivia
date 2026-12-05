@@ -1,4 +1,5 @@
-import { oauthConfig, readScope, writeScope } from "@/lib/autopilot/oauth";
+import { oauthConfig } from "@/lib/autopilot/oauth";
+import { mcpScopes } from "@/lib/autopilot/oauth-scopes";
 
 export function GET() {
   const config = oauthConfig();
@@ -6,7 +7,7 @@ export function GET() {
   return Response.json({
     resource: config.resource,
     authorization_servers: [config.issuer],
-    scopes_supported: [readScope, writeScope],
+    scopes_supported: mcpScopes,
     bearer_methods_supported: ["header"],
   }, { headers: { "Cache-Control": "no-store" } });
 }
