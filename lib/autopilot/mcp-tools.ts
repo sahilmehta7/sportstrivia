@@ -364,12 +364,13 @@ export async function getAutopilotStatus() {
   };
 }
 
-export async function getJobStatus(ownerId: string, input: z.infer<typeof jobStatusSchema>) {
+export async function getJobStatus(ownerId: string, input: z.infer<typeof jobStatusSchema>, includeAutopilot = false) {
   const generation = await prisma.sportstriviaMcpGenerationJob.findFirst({
     where: { id: input.jobId, ownerId },
     select: { id: true, status: true, attempts: true, result: true, errorCode: true, createdAt: true, updatedAt: true },
   });
   if (generation) return { kind: "quiz-generation", ...generation };
+  if (!includeAutopilot) throw new NotFoundError("Job not found.");
   const batch = await prisma.autopilotBatch.findFirst({
     where: { id: input.jobId, requestedBy: ownerId },
     select: { id: true, status: true, attempts: true, quizId: true, createdAt: true, updatedAt: true },

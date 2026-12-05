@@ -148,3 +148,38 @@ test("advertises the same topic and sport bounds as queue validation", async () 
     topic: { minLength: 3, maxLength: 160 }, sport: { minLength: 2, maxLength: 50 },
   });
 });
+
+test("registers each tool once and shows quiz creators their generation job status", async () => {
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set(mcpScopes) });
+  const all = await (await rpc("tools/list")).json();
+  expect(all.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
+    "add_quiz_questions", "create_quiz", "edit_quiz_draft_metadata", "edit_quiz_draft_questions",
+    "generate_quiz", "generate_quiz_draft_cover", "get_autopilot_status", "get_job_status",
+    "get_quiz_performance", "get_search_analytics", "get_system_health", "get_top_quizzes",
+    "list_content_batches", "publish_quiz", "queue_quiz_draft", "read_quiz",
+    "remove_quiz_questions", "schedule_quiz", "search_quizzes", "unpublish_quiz",
+    "update_quiz", "update_quiz_draft_seo", "upload_quiz_draft_cover", "validate_quiz",
+  ]);
+
+  const jobs = { findFirst: jest.fn().mockResolvedValueOnce({ id: quizId, status: "PENDING" }).mockResolvedValue(null) };
+  const batches = { findFirst: jest.fn().mockResolvedValue({ id: quizId, status: "PENDING" }) };
+  Object.assign(prisma, { sportstriviaMcpGenerationJob: jobs, autopilotBatch: batches });
+  const params = { name: "get_job_status", arguments: { jobId: quizId } };
+
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set([quizWriteScope]) });
+  const creator = await (await rpc("tools/list")).json();
+  expect(creator.result.tools.map((tool: { name: string }) => tool.name)).toContain("get_job_status");
+  const generation = await (await rpc("tools/call", params)).json();
+  expect(JSON.parse(generation.result.content[0].text)).toMatchObject({ kind: "quiz-generation", status: "PENDING" });
+  expect(jobs.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: quizId, ownerId: "owner" } }));
+  const deniedBatch = await (await rpc("tools/call", params)).json();
+  expect(deniedBatch.result.isError).toBe(true);
+  expect(batches.findFirst).not.toHaveBeenCalled();
+
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set([operationsScope]) });
+  const operations = await (await rpc("tools/list")).json();
+  expect(operations.result.tools.map((tool: { name: string }) => tool.name)).toContain("get_job_status");
+  const batch = await (await rpc("tools/call", params)).json();
+  expect(JSON.parse(batch.result.content[0].text)).toMatchObject({ kind: "autopilot" });
+  expect(batches.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: quizId, requestedBy: "owner" } }));
+});
