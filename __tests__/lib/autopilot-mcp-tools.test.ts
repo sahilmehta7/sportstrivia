@@ -2,6 +2,7 @@ import { analyticsScope, mcpScopes, operationsScope, publishScope, quizWriteScop
 import { batchInputSchema, hashContent } from "@/lib/autopilot/batches";
 import { createQuiz, createQuizSchema, generateQuizSchema, publishQuizSchema, scheduleQuizSchema, scheduleQuiz, updateQuiz } from "@/lib/autopilot/mcp-tools";
 import { importQuizDraft } from "@/lib/services/quiz-import.service";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 jest.mock("@/lib/db", () => ({
   prisma: {
@@ -14,6 +15,7 @@ jest.mock("@/lib/services/quiz-import.service", () => ({
   importQuizDraft: jest.fn(),
 }));
 jest.mock("@/lib/services/restore-lock.service", () => ({ assertRestoreUnlocked: jest.fn() }));
+jest.mock("next/cache", () => ({ revalidatePath: jest.fn(), revalidateTag: jest.fn() }));
 jest.mock("@/lib/autopilot/oauth", () => ({
   ...jest.requireActual("@/lib/autopilot/oauth"),
   authorizeMcp: jest.fn(),
@@ -47,7 +49,7 @@ import { authorizeMcp } from "@/lib/autopilot/oauth";
 
 const quizId = "cm1234567890";
 const draft = {
-  id: quizId, title: "Football", status: "DRAFT", isPublished: false,
+  id: quizId, slug: "football", title: "Football", status: "DRAFT", isPublished: false,
   playMode: "STANDARD", questionSelectionMode: "FIXED",
   questionPool: [1, 2, 3].map(i => ({ question: {
     type: "MULTIPLE_CHOICE", questionText: "Question " + i,
@@ -124,6 +126,18 @@ test("publishing requires its own scope even when called directly", async () => 
   const rejected = await rpc("tools/call", { name: "publish_quiz", arguments: {} });
   expect(rejected.status).toBe(403);
   expect(rejected.headers.get("WWW-Authenticate")).toContain(publishScope);
+});
+
+test("publishing expires the cached definition and invalidates the detail page and sitemap", async () => {
+  transaction();
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set([publishScope]) });
+  const response = await rpc("tools/call", {
+    name: "publish_quiz", arguments: { quizId, contentHash: hashContent(draft), confirmation: "PUBLISH" },
+  });
+  expect((await response.json()).result.isError).toBeUndefined();
+  expect(revalidateTag).toHaveBeenCalledWith("quiz-football", { expire: 0 });
+  expect(revalidatePath).toHaveBeenCalledWith("/quizzes/football");
+  expect(revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
 });
 
 test("advertises the same topic and sport bounds as queue validation", async () => {

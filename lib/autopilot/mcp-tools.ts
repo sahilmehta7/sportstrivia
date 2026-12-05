@@ -143,7 +143,7 @@ async function changeQuiz(
       await apply(tx, quiz);
       const updated = await readQuizRevision(tx, quiz.id);
       if (!updated) throw new NotFoundError("Quiz not found.");
-      return { quizId: updated.id, contentHash: quizRevisionHash(updated), status: updated.status,
+      return { quizId: updated.id, slug: updated.slug, contentHash: quizRevisionHash(updated), status: updated.status,
         isPublished: updated.isPublished, publishAt: updated.startTime?.toISOString() ?? null };
     }, { isolationLevel: "Serializable", timeout: 15_000 });
   } catch (error) {

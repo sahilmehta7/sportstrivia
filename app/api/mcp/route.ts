@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { CACHE_TAGS } from "@/lib/quiz-cache";
 import { prisma } from "@/lib/db";
 import { authorizeMcp, oauthConfig, readScope, resourceMetadataUrl, writeScope } from "@/lib/autopilot/oauth";
 import { analyticsScope, operationsScope, publishScope, quizWriteScope } from "@/lib/autopilot/oauth-scopes";
@@ -212,12 +213,14 @@ function rpc(id: string | number | null, result: unknown) {
   return Response.json({ jsonrpc: "2.0", id, result }, { headers: noCache });
 }
 
-async function releaseResult(operation: Promise<unknown>) {
+async function releaseResult(operation: Promise<{ slug: string }>) {
   const result = await operation;
   try {
+    revalidateTag(CACHE_TAGS.quiz(result.slug), { expire: 0 });
+    revalidatePath("/quizzes/" + result.slug);
     revalidatePath("/sitemap.xml");
   } catch {
-    console.error(JSON.stringify({ event: "mcp_sitemap_revalidation_failed" }));
+    console.error(JSON.stringify({ event: "mcp_quiz_cache_revalidation_failed" }));
   }
   return text(result);
 }
