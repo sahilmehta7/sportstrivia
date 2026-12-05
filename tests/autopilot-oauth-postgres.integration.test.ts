@@ -59,8 +59,15 @@ const runPostgresTest = process.env.RUN_AUTOPILOT_OAUTH_POSTGRES_TEST === "1";
     ]);
     const rpc = (method: string, bearer?: string) =>
       mcp(input("/api/mcp", { jsonrpc: "2.0", id: "1", method }, bearer));
-    expect((await discoverIssuer(new Request(origin + "/.well-known/oauth-authorization-server")).json()).issuer).toBe(origin);
-    expect((await discoverResource().json()).authorization_servers).toEqual([origin]);
+    const issuer = await discoverIssuer(new Request(origin + "/.well-known/oauth-authorization-server")).json();
+    const metadata = await discoverResource().json();
+    expect(issuer.issuer).toBe(origin);
+    expect(metadata.authorization_servers).toEqual([origin]);
+    expect(metadata.scopes_supported).toEqual(issuer.scopes_supported);
+    expect(metadata.scopes_supported).toEqual([
+      "sportstrivia:read", "sportstrivia:drafts", "sportstrivia:quiz-write",
+      "sportstrivia:publish", "sportstrivia:analytics", "sportstrivia:operations",
+    ]);
     const unauthorized = await rpc("tools/list");
     expect(unauthorized.status).toBe(401);
     expect(unauthorized.headers.get("WWW-Authenticate")).toContain("oauth-protected-resource");
@@ -94,6 +101,8 @@ const runPostgresTest = process.env.RUN_AUTOPILOT_OAUTH_POSTGRES_TEST === "1";
     const names = available.result.tools.map((tool: { name: string }) => tool.name);
     expect(names).toContain("search_quizzes");
     expect(names).not.toContain("queue_quiz_draft");
+    expect(names).not.toContain("create_quiz");
+    expect(names).not.toContain("publish_quiz");
 
     const refresh = await token(input("/api/mcp/oauth/token", new URLSearchParams({
       grant_type: "refresh_token", client_id, refresh_token, resource,
