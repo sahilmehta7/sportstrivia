@@ -19,7 +19,9 @@ run("creates, retries, edits, schedules, publishes and unpublishes a website-onl
       requestId: "lifecycle-test",
       quiz: {
         title: "Football history", sport: "Football",
-        questions: ["First?", "Second?", "Third?"].map(text => ({ text, answers })),
+        questions: ["First?", "Second?", "Third?"].map((text, index) => ({
+          text, answers, topic: index === 2 ? "Football finals" : "General",
+        })),
       },
     });
     const scopeOwner = "integration-test";
@@ -36,7 +38,12 @@ run("creates, retries, edits, schedules, publishes and unpublishes a website-onl
     }));
     const pool = await prisma.quizQuestionPool.findMany({ where: { quizId: initial.quizId }, orderBy: { order: "asc" } });
     expect(pool).toHaveLength(4);
-    const removed = await removeQuizQuestions({ ...added, poolIds: [pool[3].id] });
+    const general = await prisma.topic.findUniqueOrThrow({ where: { slug: "general" } });
+    expect(await prisma.quizTopicConfig.findFirst({ where: { quizId: initial.quizId, topicId: general.id } }))
+      .toMatchObject({ questionCount: 3 });
+    const finals = await prisma.topic.findUniqueOrThrow({ where: { slug: "football-finals" } });
+    const removed = await removeQuizQuestions({ ...added, poolIds: [pool[2].id] });
+    expect(await prisma.quizTopicConfig.count({ where: { quizId: initial.quizId, topicId: finals.id } })).toBe(0);
     await expect(validateQuiz({ quizId: initial.quizId, factCheck: false })).resolves.toMatchObject({ valid: true });
 
     const scheduled = await scheduleQuiz({ ...removed, confirmation: "SCHEDULE", publishAt: new Date(Date.now() + 60_000).toISOString() });

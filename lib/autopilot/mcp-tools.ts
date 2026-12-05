@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { AppError, BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { importQuizDraft, parseQuizImport } from "@/lib/services/quiz-import.service";
+import { syncTopicsFromQuestionPool } from "@/lib/services/quiz-topic-sync.service";
 import { assertRestoreUnlocked } from "@/lib/services/restore-lock.service";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { checkQuizFacts } from "./fact-check";
@@ -202,6 +203,7 @@ export function addQuizQuestions(input: z.infer<typeof addQuestionsSchema>) {
         },
       });
     }
+    await syncTopicsFromQuestionPool(quiz.id, tx);
     await tx.quiz.update({ where: { id: quiz.id }, data: { updatedAt: new Date() } });
   });
 }
@@ -215,6 +217,7 @@ export function removeQuizQuestions(input: z.infer<typeof removeQuestionsSchema>
     }
     if (quiz.questionPool.length - selected.size < 3) throw new BadRequestError("A quiz must retain at least 3 questions.");
     await tx.quizQuestionPool.deleteMany({ where: { quizId: quiz.id, id: { in: input.poolIds } } });
+    await syncTopicsFromQuestionPool(quiz.id, tx);
     await tx.quiz.update({ where: { id: quiz.id }, data: { updatedAt: new Date() } });
   });
 }
