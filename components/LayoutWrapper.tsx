@@ -45,12 +45,14 @@ export function LayoutWrapper({ children }: { children: React.ReactNode }) {
   // onboarding. The installed-app flow is an overlay, not a replacement page.
   return (
     <div className="public-shell flex min-h-screen flex-col overflow-x-clip bg-background">
-      <MainNavigation />
-      <main className={cn("flex-1 min-w-0 overflow-x-clip", !isQuizPlayRoute && "pb-24 lg:pb-0")}>
-        {children}
-      </main>
-      <Footer />
-      {!isQuizPlayRoute && <MobileBottomNav />}
+      <div className="contents" inert={shouldShowOnboardingFirst}>
+        <MainNavigation />
+        <main className={cn("flex-1 min-w-0 overflow-x-clip", !isQuizPlayRoute && "pb-24 lg:pb-0")}>
+          {children}
+        </main>
+        <Footer />
+        {!isQuizPlayRoute && <MobileBottomNav />}
+      </div>
       {!isDetectingMobileAppContext && !shouldShowPreOnboardingContext && !isQuizPlayRoute && (
         <OnboardingExperience />
       )}

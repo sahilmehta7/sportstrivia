@@ -49,7 +49,7 @@ describe("public layout crawlability", () => {
     narrowViewport = true;
     render(<LayoutWrapper>{content}</LayoutWrapper>);
     expect(screen.getByRole("heading", { name: "Football quizzes" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Lionel Messi quiz" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Lionel Messi quiz" }).closest("[inert]")).toBeNull();
     expect(screen.queryByRole("complementary", { name: "App introduction" })).not.toBeInTheDocument();
   });
 
@@ -59,6 +59,9 @@ describe("public layout crawlability", () => {
     render(<LayoutWrapper>{content}</LayoutWrapper>);
     expect(screen.getByRole("heading", { name: "Football quizzes" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "App introduction" })).toBeInTheDocument();
+    // Underlying HTML stays mounted, but installed-app visitors cannot tab into it.
+    expect(screen.getByText("Football quizzes").closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("complementary", { name: "App introduction" }).closest("[inert]")).toBeNull();
   });
 
   it("does not launch app onboarding for returning visitors who skipped it", () => {
