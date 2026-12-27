@@ -41,7 +41,8 @@ export function useMobileAppContext() {
         isDetectingMobileAppContext: false,
         isMobileAppContext,
         isMobileViewport,
-        shouldShowPreOnboardingContext: isMobileAppContext || isMobileViewport,
+        // A narrow browser viewport does not imply an installed app.
+        shouldShowPreOnboardingContext: isMobileAppContext,
       });
     };
 
