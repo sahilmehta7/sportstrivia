@@ -95,6 +95,22 @@ export function getParamValue(value: string | string[] | undefined): string | un
     return value ?? undefined;
 }
 
+const PUBLIC_FILTER_KEYS = ["page", "limit", "sport", "search", "difficulty", "tag", "topic", "minDuration", "maxDuration", "minRating", "sortBy", "sortOrder"] as const;
+
+export function hasPublicQuizFilters(params: SearchParams): boolean {
+    return PUBLIC_FILTER_KEYS.some(key => Boolean(getParamValue(params[key])?.trim()));
+}
+
+export function publicQuizPageHref(params: SearchParams, page: number): string {
+    const query = new URLSearchParams();
+    for (const key of PUBLIC_FILTER_KEYS) {
+        const value = getParamValue(params[key]);
+        if (value && key !== "page") query.set(key, value);
+    }
+    query.set("page", String(page));
+    return `/quizzes?${query.toString()}`;
+}
+
 export function parsePublicFilters(searchParams: SearchParams): PublicQuizFilters {
     const pageParam = getParamValue(searchParams.page);
     const limitParam = getParamValue(searchParams.limit);
@@ -102,7 +118,8 @@ export function parsePublicFilters(searchParams: SearchParams): PublicQuizFilter
     const maxDurationParam = getParamValue(searchParams.maxDuration);
     const minRatingParam = getParamValue(searchParams.minRating);
 
-    const page = pageParam ? Math.max(1, parseInt(pageParam, 10) || 1) : 1;
+    const requestedPage = Number(pageParam);
+    const page = Number.isSafeInteger(requestedPage) ? Math.min(100000, Math.max(1, requestedPage)) : 1;
     const limitValue = limitParam
         ? Math.max(1, parseInt(limitParam, 10) || DEFAULT_PAGE_SIZE)
         : DEFAULT_PAGE_SIZE;
@@ -123,6 +140,12 @@ export function parsePublicFilters(searchParams: SearchParams): PublicQuizFilter
     const sortOrderValue = getParamValue(searchParams.sortOrder);
     const sortOrderParam = sortOrderValue === "asc" || sortOrderValue === "desc" ? sortOrderValue : "desc";
 
+    const durationSeconds = (value: string | undefined, round: (n: number) => number) =>
+        value && Number.isFinite(Number(value))
+            ? Math.min(2147483647, Math.max(0, round(Number(value) * 60)))
+            : undefined;
+    const rating = minRatingParam ? Number(minRatingParam) : NaN;
+
     return {
         page,
         limit,
@@ -131,12 +154,9 @@ export function parsePublicFilters(searchParams: SearchParams): PublicQuizFilter
         difficulty: difficultyParam,
         tag: getParamValue(searchParams.tag),
         topic: getParamValue(searchParams.topic),
-        minDuration: minDurationParam ? parseInt(minDurationParam, 10) * 60 : undefined,
-        maxDuration: maxDurationParam ? parseInt(maxDurationParam, 10) * 60 : undefined,
-        minRating:
-            minRatingParam && !Number.isNaN(parseFloat(minRatingParam))
-                ? parseFloat(minRatingParam)
-                : undefined,
+        minDuration: durationSeconds(minDurationParam, Math.ceil),
+        maxDuration: durationSeconds(maxDurationParam, Math.floor),
+        minRating: Number.isFinite(rating) && rating >= 0 && rating <= 5 ? rating : undefined,
         sortBy: sortByParam,
         sortOrder: sortOrderParam,
     };

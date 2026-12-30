@@ -49,13 +49,7 @@ const colorPairs = [
 
 // Server Component for critical topics data (featured topics)
 async function FeaturedTopicsData() {
-  let featuredTopics: any[] = [];
-
-  try {
-    featuredTopics = await getFeaturedTopics(6);
-  } catch {
-    // Fallback to empty data on error
-  }
+  const featuredTopics = await getFeaturedTopics(6);
 
   const featuredItems = featuredTopics.map((topic, index) => ({
     id: topic.id,
@@ -67,24 +61,15 @@ async function FeaturedTopicsData() {
     quizCount: topic._count.quizTopicConfigs,
   }));
 
-  console.log("Featured Items Debug:", JSON.stringify(featuredItems.slice(0, 2), null, 2));
-
   return featuredItems;
 }
 
 // Server Component for all topics data
 async function AllTopicsData() {
-  let allTopics: any[] = [];
-  let l2Topics: any[] = [];
-
-  try {
-    [allTopics, l2Topics] = await Promise.all([
-      getRootTopics(),
-      getL2TopicsForPopularSports(),
-    ]);
-  } catch {
-    // Fallback to empty data on error
-  }
+  const [allTopics, l2Topics] = await Promise.all([
+    getRootTopics(),
+    getL2TopicsForPopularSports(),
+  ]);
 
   const allItems = allTopics.map((topic, index) => ({
     id: topic.id,
@@ -93,7 +78,7 @@ async function AllTopicsData() {
     href: `/topics/${topic.slug}`,
     accentDark: colorPairs[index % colorPairs.length].dark,
     accentLight: colorPairs[index % colorPairs.length].light,
-    quizCount: topic._count.quizTopicConfigs + (topic.children?.reduce((acc: number, child: any) => acc + (child._count?.quizTopicConfigs || 0), 0) || 0),
+    quizCount: topic._count.quizTopicConfigs,
   }));
 
   // Map L2 topics grouped by parent
@@ -114,7 +99,7 @@ async function AllTopicsData() {
       parentSlug: topic.parent.slug,
     });
     return acc;
-  }, {} as Record<string, any[]>);
+  }, {} as Record<string, ((typeof allItems)[number] & { parentName: string; parentSlug: string })[]>);
 
   return { allItems, l2ItemsByParent };
 }
@@ -123,9 +108,9 @@ async function AllTopicsData() {
 async function SearchSuggestionsData() {
   const session = await auth();
   const userId = session?.user?.id;
-  let trendingTopicQueries: any[] = [];
+  let trendingTopicQueries: { query: string }[] = [];
   let recentTopicQueries: { query: string }[] = [];
-  let allTopics: any[] = [];
+  let allTopics: Awaited<ReturnType<typeof getRootTopics>> = [];
 
   try {
     [trendingTopicQueries, allTopics] = await Promise.all([

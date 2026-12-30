@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef } from "react";
+import Link from "next/link";
+import { normalizeSportLabel } from "@/lib/sport-identity";
 import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
 import type { PublicQuizListItem } from "@/lib/services/public-quiz.service";
 import { getSportGradient } from "@/lib/quiz-formatters";
@@ -11,6 +13,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 
 interface QuizzesContentProps {
   quizzes: PublicQuizListItem[];
+  filtered?: boolean;
 }
 
 function hashString(value: string): number {
@@ -20,12 +23,6 @@ function hashString(value: string): number {
     hash |= 0;
   }
   return Math.abs(hash);
-}
-
-function normalizeSportLabel(sport: string | null | undefined): string {
-  const value = sport?.trim();
-  if (!value) return "Mixed";
-  return value;
 }
 
 function buildSportRails(quizzes: PublicQuizListItem[]) {
@@ -39,7 +36,6 @@ function buildSportRails(quizzes: PublicQuizListItem[]) {
   }
 
   return Array.from(grouped.entries())
-    .filter(([, items]) => items.length >= 5)
     .sort((a, b) => {
       if (a[0] === "Mixed") return 1;
       if (b[0] === "Mixed") return -1;
@@ -48,8 +44,8 @@ function buildSportRails(quizzes: PublicQuizListItem[]) {
     .map(([sport, items]) => ({ sport, items }));
 }
 
-export function QuizzesContent({ quizzes }: QuizzesContentProps) {
-  const sportRails = buildSportRails(quizzes);
+export function QuizzesContent({ quizzes, filtered = false }: QuizzesContentProps) {
+  const sportRails = filtered && quizzes.length ? [{ sport: "Results", items: quizzes }] : buildSportRails(quizzes);
   const railRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const scrollRail = (sport: string, direction: "left" | "right") => {
@@ -73,10 +69,10 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
               getGradientText("editorial")
             )}
           >
-            SPORT RAILS
+            {filtered ? "Quiz results" : "Browse by sport"}
           </h2>
           <p className="max-w-2xl text-lg text-muted-foreground font-semibold uppercase tracking-tight leading-tight">
-            Explore our deepest quiz libraries by sport.
+            {filtered ? "Quizzes matching your selection." : "Explore quiz libraries by sport."}
           </p>
         </div>
       </div>
@@ -93,7 +89,10 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
                   <span className="text-[10px] font-black uppercase tracking-[0.2em] text-muted-foreground">
                     {rail.items.length} quiz{rail.items.length === 1 ? "" : "zes"}
                   </span>
-                  <div className="hidden items-center gap-1 md:flex">
+                  {!filtered && rail.sport !== "Mixed" && (
+                    <Link href={`/quizzes?sport=${encodeURIComponent(rail.sport)}`} className="text-sm font-semibold underline underline-offset-4">View all {rail.sport} quizzes</Link>
+                  )}
+                  {!filtered && rail.items.length > 1 && <div className="hidden items-center gap-1 md:flex">
                     <Button
                       type="button"
                       variant="athletic"
@@ -114,7 +113,7 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
                     >
                       <ChevronRight className="h-4 w-4" />
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               </div>
 
@@ -122,10 +121,10 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
                 ref={(node) => {
                   railRefs.current[rail.sport] = node;
                 }}
-                className="-mx-4 overflow-x-auto px-4 pb-2 scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                className={filtered ? "" : "-mx-4 overflow-x-auto px-4 pb-2 scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"}
                 style={{ scrollSnapType: "x mandatory", WebkitOverflowScrolling: "touch" }}
               >
-                <div className="flex min-w-max gap-5">
+                <div className={filtered ? "grid gap-5 sm:grid-cols-2 lg:grid-cols-3" : "flex min-w-max gap-5"}>
                   {rail.items.map((quiz) => {
                     const gradient = getSportGradient(quiz.sport, hashString(`${quiz.title}`));
                     const durationLabel = quiz.duration ? `${Math.round(quiz.duration / 60)} MIN` : "FLEX";
@@ -137,7 +136,7 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
                         <ShowcaseQuizCard
                           id={quiz.id}
                           title={quiz.title}
-                          badgeLabel={quiz.sport || quiz.difficulty || "Quiz"}
+                          badgeLabel={normalizeSportLabel(quiz.sport)}
                           metaPrimaryLabel="Duration"
                           metaPrimaryValue={durationLabel}
                           metaSecondaryLabel="Players"
@@ -150,7 +149,7 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
                           accent={gradient}
                           coverImageUrl={quiz.descriptionImageUrl}
                           href={`/quizzes/${quiz.slug}`}
-                          className="w-[280px] shrink-0 sm:w-[320px]"
+                          className={filtered ? "w-full" : "w-[280px] shrink-0 sm:w-[320px]"}
                         />
                       </div>
                     );
@@ -163,7 +162,7 @@ export function QuizzesContent({ quizzes }: QuizzesContentProps) {
       ) : (
         <div className="flex min-h-[320px] items-center justify-center border-2 border-dashed border-foreground/10 bg-muted/5 p-10 text-center">
           <p className="text-sm font-bold uppercase tracking-[0.2em] text-muted-foreground">
-            No sport rails yet. New rails appear once a sport reaches five published quizzes.
+            No quizzes found.
           </p>
         </div>
       )}

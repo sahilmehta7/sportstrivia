@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import { QuizzesPageHeader } from "@/components/quizzes/quizzes-page-header";
 import { PageContainer } from "@/components/shared/PageContainer";
-import { SearchParams } from "./quiz-utils";
+import { SearchParams, hasPublicQuizFilters } from "./quiz-utils";
 
 // New Section Components
 import { DailyChallengeSection, DailyChallengeSkeleton } from "./components/daily-challenge-section";
@@ -53,35 +53,26 @@ export default async function QuizzesPage({
 
         <div className="mt-4 space-y-10 md:mt-12 md:space-y-16">
 
-          {/* Featured Quizzes */}
-          <Suspense fallback={<FeaturedSectionSkeleton />}>
-            <FeaturedSection />
-          </Suspense>
-
-          <Suspense fallback={<AllSportsTopicsWidgetSectionSkeleton />}>
-            <AllSportsTopicsWidgetSection />
-          </Suspense>
-
-          {/* Daily Challenge Hero */}
-          <Suspense fallback={<DailyChallengeSkeleton />}>
-            <DailyChallengeSection />
-          </Suspense>
-
-
-
-          <Suspense fallback={<FeaturedCollectionsSectionSkeleton />}>
-            <FeaturedCollectionsSection />
-          </Suspense>
-
-          {/* Daily Recurring Quizzes */}
-          <Suspense fallback={<DailyRecurringSkeleton />}>
-            <DailyRecurringSection />
-          </Suspense>
-
-          {/* Coming Soon Section */}
-          <Suspense fallback={<ComingSoonSkeleton />}>
-            <ComingSoonSection />
-          </Suspense>
+          {!hasPublicQuizFilters(params) && <>
+            <Suspense fallback={<AllSportsTopicsWidgetSectionSkeleton />}>
+              <AllSportsTopicsWidgetSection />
+            </Suspense>
+            <Suspense fallback={<DailyChallengeSkeleton />}>
+              <DailyChallengeSection />
+            </Suspense>
+            <Suspense fallback={<DailyRecurringSkeleton />}>
+              <DailyRecurringSection />
+            </Suspense>
+            <Suspense fallback={<FeaturedSectionSkeleton />}>
+              <FeaturedSection />
+            </Suspense>
+            <Suspense fallback={<FeaturedCollectionsSectionSkeleton />}>
+              <FeaturedCollectionsSection />
+            </Suspense>
+            <Suspense fallback={<ComingSoonSkeleton />}>
+              <ComingSoonSection />
+            </Suspense>
+          </>}
 
           {/* Main Library */}
           <Suspense fallback={<QuizListSkeleton />}>

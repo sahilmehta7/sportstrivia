@@ -4,12 +4,12 @@ import { AllSportsTopicsWidget } from "@/components/shared/AllSportsTopicsWidget
 export async function AllSportsTopicsWidgetSection() {
   const rootTopics = await getRootTopics();
 
-  const topics = rootTopics.map((topic: any) => ({
+  const topics = rootTopics.map((topic) => ({
     id: topic.id,
     name: topic.name,
     slug: topic.slug,
     emoji: topic.displayEmoji ?? null,
-    quizCount: topic._count?.quizTopicConfigs ?? 0,
+    quizCount: topic._count.quizTopicConfigs,
   }))
     .sort((a, b) => {
       const countDiff = (b.quizCount ?? 0) - (a.quizCount ?? 0);

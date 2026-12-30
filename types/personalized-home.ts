@@ -83,6 +83,7 @@ export interface PersonalizedHomePayload {
     currentStreak: number;
     longestStreak: number;
   };
+  /** Legacy wire name for recent completed recurring-quiz history; not resumable attempts. */
   continuePlaying: PersonalizedHomeContinueItem[];
   dailyChallenge: PersonalizedHomeDailyChallenge | null;
   rails: PersonalizedHomeRail[];

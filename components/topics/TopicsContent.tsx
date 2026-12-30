@@ -108,7 +108,7 @@ export function TopicsContent({ featured, topics, l2TopicsByParent: _l2TopicsByP
                             <div className="control-public h-10 w-10 glass border border-white/5 flex items-center justify-center">
                               <Database className="h-4 w-4 text-primary" />
                             </div>
-                            <div className="text-[10px] font-black tracking-widest uppercase">{t.quizCount ?? 0} DATASETS</div>
+                            <div className="text-[10px] font-black tracking-widest uppercase">{t.quizCount ?? 0} QUIZZES</div>
                           </div>
                           <div className="control-public h-10 w-10 glass border border-white/5 flex items-center justify-center group-hover:border-primary/40 group-hover:text-primary transition-all">
                             <ChevronRight className="h-5 w-5" />

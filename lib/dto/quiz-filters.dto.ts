@@ -1,4 +1,5 @@
 import { Prisma, Difficulty, QuizStatus } from "@prisma/client";
+import { getSportFilterAliases } from "@/lib/sport-identity";
 
 /**
  * Type-safe DTO for quiz list filters
@@ -64,13 +65,12 @@ export interface PublicQuizFilters {
 /**
  * Build type-safe where clause for public quiz queries
  */
-export function buildPublicQuizWhereClause(filters: PublicQuizFilters): Prisma.QuizWhereInput {
+export function buildPublicQuizWhereClause(filters: PublicQuizFilters, now = new Date()): Prisma.QuizWhereInput {
   const where: Prisma.QuizWhereInput = {
     isPublished: true,
     status: "PUBLISHED",
   };
 
-  const now = new Date();
   const andConditions: Prisma.QuizWhereInput[] = [];
 
   // Time-based filtering
@@ -180,7 +180,7 @@ export function buildPublicQuizWhereClause(filters: PublicQuizFilters): Prisma.Q
 
   // Sport filter
   if (filters.sport) {
-    where.sport = filters.sport;
+    where.sport = { in: getSportFilterAliases(filters.sport), mode: "insensitive" };
   }
 
   // Difficulty filter
