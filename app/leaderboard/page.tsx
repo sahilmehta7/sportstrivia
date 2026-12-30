@@ -10,7 +10,9 @@ import { cn } from "@/lib/utils";
 export const revalidate = 300;
 
 export const metadata: Metadata = {
-  title: "Global Leaderboard - Neon Quiz",
+  title: "Global Quiz Leaderboard",
+  alternates: { canonical: "/leaderboard" },
+  robots: { index: false, follow: true },
   description: "View the top contenders in the Sports Trivia quiz. Check daily and all-time rankings.",
 };
 
