@@ -17,7 +17,7 @@ export function Features() {
     {
       icon: BookOpen,
       title: "Global Playbook",
-      description: "Explore 150+ quizzes across every major sport and deep-dive topics.",
+      description: "Explore quizzes across a range of sports, from tournament history to deep-dive topics.",
       iconColor: "text-primary",
     },
     {

@@ -3,19 +3,10 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { Trophy, Users, BookOpen, Star, ArrowRight, Target, ShieldCheck } from "lucide-react";
+import { BookOpen, ArrowRight, Target, ShieldCheck } from "lucide-react";
 import { getGradientText } from "@/lib/showcase-theme";
 
-interface HeroSectionProps {
-  stats: {
-    totalQuizzes: number;
-    activeUsers: number;
-    questionsAnswered: number;
-    averageRating: number;
-  };
-}
-
-export function HeroSection({ stats }: HeroSectionProps) {
+export function HeroSection() {
   return (
     <section className="relative overflow-hidden bg-background px-4 py-20 sm:px-6 lg:py-40">
       {/* Background Pattern - Subtle Editorial Grid */}
@@ -70,23 +61,6 @@ export function HeroSection({ stats }: HeroSectionProps) {
               </Link>
             </div>
 
-            {/* Quick Ratings */}
-            <div className="flex items-center gap-6 pt-6">
-              <div className="flex -space-x-3">
-                {[1, 2, 3, 4].map(i => (
-                  <div key={i} className="h-10 w-10 rounded-full border-2 border-background bg-muted overflow-hidden flex items-center justify-center grayscale">
-                    <Users className="h-5 w-5 text-muted-foreground/40" />
-                  </div>
-                ))}
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map(i => <Star key={i} className="h-3 w-3 fill-accent text-accent" />)}
-                  <span className="text-sm font-bold ml-2">4.9/5.0</span>
-                </div>
-                <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Trusted by 10k+ Athletes</p>
-              </div>
-            </div>
           </div>
 
           {/* Right Column: Featured Image / Visual */}
@@ -95,8 +69,8 @@ export function HeroSection({ stats }: HeroSectionProps) {
               {/* This would be a high-quality sports action shot in production */}
               <div className="absolute inset-0 bg-gradient-to-t from-foreground/80 to-transparent flex flex-col justify-end p-12 text-background">
                 <p className="text-xs font-bold uppercase tracking-widest mb-2 text-accent">Quiz Spotlight</p>
-                <h3 className="text-4xl font-bold font-['Barlow_Condensed',sans-serif] uppercase mb-4">NBA Legends Edition</h3>
-                <Link href="/quizzes/nba-legends" className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-widest group-hover:gap-4 transition-all">
+                <h2 className="text-4xl font-bold font-['Barlow_Condensed',sans-serif] uppercase mb-4">NBA Teams Quiz</h2>
+                <Link href="/quizzes/nba-teams-quiz" className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-widest group-hover:gap-4 transition-all">
                   Take The Quiz <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
@@ -109,26 +83,6 @@ export function HeroSection({ stats }: HeroSectionProps) {
           </div>
         </div>
 
-        {/* Stats Row - Underneath */}
-        <div className="mt-24 pt-16 border-t-2 border-foreground/5 grid grid-cols-2 lg:grid-cols-4 gap-8">
-          {[
-            { icon: Trophy, value: `${stats.totalQuizzes}+`, label: "Competitions", suffix: "Live" },
-            { icon: Users, value: `${stats.activeUsers.toLocaleString()}+`, label: "Contributors", suffix: "Verified" },
-            { icon: Target, value: `${stats.questionsAnswered.toLocaleString()}`, label: "Answers", suffix: "Recorded" },
-            { icon: Star, value: `${stats.averageRating.toFixed(1)}`, label: "Avg Rating", suffix: "Stars" }
-          ].map((item, i) => (
-            <div key={i} className="space-y-3">
-              <div className="flex items-center gap-2">
-                <div className="h-1 w-8 bg-accent" />
-                <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">{item.suffix}</span>
-              </div>
-              <div>
-                <div className="text-4xl sm:text-5xl font-bold font-['Barlow_Condensed',sans-serif] tracking-tight">{item.value}</div>
-                <div className="text-xs font-bold uppercase tracking-widest text-muted-foreground/60">{item.label}</div>
-              </div>
-            </div>
-          ))}
-        </div>
       </div>
     </section>
   );

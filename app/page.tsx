@@ -28,13 +28,6 @@ export const metadata: Metadata = {
   },
 };
 
-const stats = {
-  totalQuizzes: 150,
-  activeUsers: 2500,
-  questionsAnswered: 50000,
-  averageRating: 4.7,
-};
-
 export default async function Home() {
   const session = await auth();
 
@@ -82,7 +75,7 @@ export default async function Home() {
         </div>
       )}
     >
-      <LandingPage stats={stats} />
+      <LandingPage />
     </Suspense>
   );
 }

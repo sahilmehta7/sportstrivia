@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { getGradientText } from "@/lib/showcase-theme";
-import { Trophy, ArrowRight, Star } from "lucide-react";
+import { Trophy, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { ShowcaseButton } from "@/components/showcase/ui/buttons/Button";
 
@@ -10,8 +10,6 @@ const arenas = [
     {
         sport: "Football",
         description: "The beautiful game. Test your knowledge of leagues, legends, and history.",
-        quizzes: 24,
-        rating: 4.8,
         color: "from-emerald-500 to-teal-400",
         glow: "shadow-neon-lime/20",
         href: "/quizzes?sport=Football"
@@ -19,8 +17,6 @@ const arenas = [
     {
         sport: "Basketball",
         description: "From NBA classics to streetball legends. Dunk into the deepest stats.",
-        quizzes: 18,
-        rating: 4.9,
         color: "from-orange-500 to-red-400",
         glow: "shadow-neon-orange/20",
         href: "/quizzes?sport=Basketball"
@@ -28,8 +24,6 @@ const arenas = [
     {
         sport: "Cricket",
         description: "The gentleman's game. Master the world of Test, ODI, and T20 trivia.",
-        quizzes: 15,
-        rating: 4.7,
         color: "from-blue-500 to-indigo-400",
         glow: "shadow-neon-cyan/20",
         href: "/quizzes?sport=Cricket"
@@ -37,8 +31,6 @@ const arenas = [
     {
         sport: "Tennis",
         description: "Grand slams and court masters. Ace every question in the quiz.",
-        quizzes: 12,
-        rating: 4.6,
         color: "from-yellow-400 to-orange-400",
         glow: "shadow-neon-yellow/20",
         href: "/quizzes?sport=Tennis"
@@ -82,10 +74,6 @@ export function QuickStartArena() {
                                         <div className={cn("rounded-2xl p-4 bg-white/5 border border-white/10 group-hover:border-white/30 transition-colors")}>
                                             <Trophy className={cn("h-8 w-8 bg-gradient-to-br bg-clip-text text-transparent", arena.color)} />
                                         </div>
-                                        <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/5 border border-white/10">
-                                            <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                                            <span className="text-xs font-black tracking-tighter">{arena.rating}</span>
-                                        </div>
                                     </div>
 
                                     <div>
@@ -99,7 +87,7 @@ export function QuickStartArena() {
 
                                     <div className="pt-4 flex items-center justify-between">
                                         <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
-                                            {arena.quizzes} MISSIONS
+                                            PLAY QUIZZES
                                         </span>
                                         <div className="h-8 w-8 rounded-full bg-white/5 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">
                                             <ArrowRight className="h-4 w-4" />
