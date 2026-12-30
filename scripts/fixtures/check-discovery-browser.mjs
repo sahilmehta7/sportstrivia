@@ -18,6 +18,12 @@ try {
     ["small-mobile", { width: 360, height: 780 }],
   ]) for (const colorScheme of ["dark", "light"]) {
     const context = await browser.newContext({ viewport, colorScheme, serviceWorkers: "block" });
+    // Model a browser without PWA support while the fixture blocks workers.
+    // Otherwise Workbox attempts registration and throws on the blocked result.
+    await context.addInitScript(theme => {
+      Reflect.deleteProperty(Navigator.prototype, "serviceWorker");
+      localStorage.setItem("theme", theme);
+    }, colorScheme);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -30,7 +36,8 @@ try {
     for (const [route, slug] of [["/topics", "topics"], ["/quizzes", "quizzes"], ["/quizzes?sport=Football", "football"], ["/topics/cricket", "cricket"], ["/", "home"]]) {
       const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 60000 });
       assert.ok(response?.ok(), `${name}: ${route} response ${response?.status()}`);
-      await page.locator("h1").first().waitFor({ state: "visible", timeout: 30000 });
+      await page.locator("h1:visible").first().waitFor({ state: "visible", timeout: 30000 });
+      assert.ok(await page.locator("html").evaluate((element, theme) => element.classList.contains(theme), colorScheme), "Expected theme applied");
       if (slug === "topics") {
         await page.locator('a[href="/topics/cricket"]').first().waitFor({ state: "visible" });
         assert.ok(await page.locator('a[href="/topics/football"]').count());
@@ -40,7 +47,8 @@ try {
         await search.fill("  no match  ");
         await page.getByRole("status").filter({ hasText: "No sports match" }).waitFor();
         assert.equal(await page.locator('a[href="/topics/cricket"]').count(), 0);
-        await page.getByRole("button", { name: "Clear search" }).click();
+        await page.getByRole("button", { name: "Clear search" }).press("Enter");
+        assert.ok(await search.evaluate(element => element.ownerDocument.activeElement === element), "Clear search returns keyboard focus");
         assert.equal(await search.inputValue(), "");
         await page.locator('a[href="/topics/cricket"]').waitFor();
       }
@@ -53,8 +61,9 @@ try {
           const right = page.getByRole("button", { name: "Scroll Football quizzes right" });
           await right.waitFor({ state: "visible" });
           assert.equal(await right.isEnabled(), true);
-          await right.click();
-          await page.waitForFunction(() => document.querySelector('[aria-label="Football quizzes"][role="region"]').scrollLeft > 0);
+          const before = await rail.evaluate(element => element.scrollLeft);
+          await right.press("Enter");
+          await page.waitForFunction(({ element, before }) => element.scrollLeft > before + 1, { element: await rail.elementHandle(), before });
         } else {
           assert.equal(await page.getByRole("button", { name: "Scroll Football quizzes right" }).count(), 0);
         }
