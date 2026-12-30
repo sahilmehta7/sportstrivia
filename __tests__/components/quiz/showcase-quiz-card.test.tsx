@@ -28,6 +28,9 @@ describe("ShowcaseQuizCard", () => {
     expect(screen.getByText("Football")).toBeInTheDocument();
     expect(screen.getByText("View quiz")).toBeInTheDocument();
     expect(screen.getByRole("link")).toHaveAttribute("href", "/quizzes/premier-league");
+    // sr-only metadata uses absolute positioning; the card must own its containing block.
+    expect(screen.getByRole("link")).toHaveClass("relative");
+    expect(screen.getByText("Duration:")).toHaveClass("sr-only");
     expect(screen.getByText("10 MIN")).toBeInTheDocument();
     expect(screen.getByText("120 Players")).toBeInTheDocument();
     expect(screen.getByText("MEDIUM")).toBeInTheDocument();

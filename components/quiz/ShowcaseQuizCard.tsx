@@ -59,7 +59,7 @@ export function ShowcaseQuizCard({
     <Link
       href={href || `/quizzes/${id}`}
       className={cn(
-        "surface-public group flex h-full min-w-0 flex-col overflow-hidden transition-colors hover:border-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        "surface-public group relative flex h-full min-w-0 flex-col overflow-hidden transition-colors hover:border-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         className,
       )}
     >
