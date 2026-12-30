@@ -8,13 +8,14 @@ type PersonalizedContinueCardProps = {
 };
 
 export function PersonalizedContinueCard({ item }: PersonalizedContinueCardProps) {
-  const statusLabel = `${item.lastPlayedLabel.toUpperCase()} · ${item.streak}D STREAK`;
+  const actionLabel = "View quiz";
+  const statusLabel = item.lastPlayedLabel;
 
   return (
     <Link
       href={`/quizzes/${item.slug}`}
       className="group block h-full overflow-hidden border border-foreground/10 bg-card transition-colors hover:border-foreground/30"
-      aria-label={`Resume ${item.title}`}
+      aria-label={`${actionLabel} ${item.title}`}
     >
       <div className="flex items-center gap-3 p-2.5">
         <div className="relative h-14 w-20 shrink-0 overflow-hidden border border-foreground/10 bg-muted">
@@ -35,7 +36,7 @@ export function PersonalizedContinueCard({ item }: PersonalizedContinueCardProps
           <h3 className="line-clamp-1 text-sm font-black uppercase tracking-tight leading-tight">{item.title}</h3>
           <div className="inline-flex items-center gap-1 text-[8px] font-black uppercase tracking-[0.14em] text-muted-foreground">
             <Clock3 className="h-2.5 w-2.5" />
-            <span className="truncate">{statusLabel}</span>
+            <span className="truncate">{statusLabel} · {actionLabel}</span>
           </div>
         </div>
       </div>

@@ -1,4 +1,6 @@
-import { SearchContext } from "@prisma/client";
+import { Prisma, SearchContext } from "@prisma/client";
+import { cache } from "react";
+import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
 import { prisma } from "@/lib/db";
 import { recordSearchQuery } from "@/lib/services/search-query.service";
 
@@ -49,25 +51,18 @@ async function buildTopicCache(): Promise<TopicCache> {
   // Build descendants map (includes all nested children)
   const descendants = new Map<string, string[]>();
 
-  function getDescendants(topicId: string): string[] {
-    if (descendants.has(topicId)) {
-      return descendants.get(topicId)!;
-    }
-
-    const directChildren = children.get(topicId) || [];
-    const allDescendants = [...directChildren];
-
-    for (const childId of directChildren) {
-      allDescendants.push(...getDescendants(childId));
-    }
-
-    descendants.set(topicId, allDescendants);
-    return allDescendants;
-  }
-
-  // Pre-compute descendants for all topics
+  // Build each descendant set without recursion so malformed cycles terminate.
   for (const topic of allTopics) {
-    getDescendants(topic.id);
+    const visited = new Set([topic.id]);
+    const pending = [...(children.get(topic.id) ?? [])];
+    while (pending.length > 0) {
+      const childId = pending.pop()!;
+      if (visited.has(childId)) continue;
+      visited.add(childId);
+      pending.push(...(children.get(childId) ?? []));
+    }
+    visited.delete(topic.id);
+    descendants.set(topic.id, [...visited]);
   }
 
   return {
@@ -109,196 +104,111 @@ export async function getDescendantTopicIdsForMultiple(
 }
 
 /**
- * Fetch root topics with quiz counts for the topics browse page
- * Temporarily showing all root topics for debugging
+ * Public discovery uses semantic sport nodes, not the number of roots.
+ * Cache only within a server render; the visibility predicate is time-sensitive.
  */
+const getSportDiscovery = cache(async () => {
+  const [topics, eligibleQuizzes] = await Promise.all([
+    prisma.topic.findMany({
+      select: {
+        id: true, name: true, slug: true, parentId: true,
+        description: true, displayEmoji: true, schemaType: true,
+      },
+    }),
+    prisma.quiz.findMany({
+      where: buildPublicQuizWhereClause({}),
+      select: { id: true },
+    }),
+  ]);
+  const byId = new Map(topics.map(topic => [topic.id, topic]));
+  const sportsContainers = new Set(topics.filter(topic =>
+    topic.parentId === null && topic.slug === "sports"
+  ).map(topic => topic.id));
+  const counts = new Map<string, Set<string>>();
+  const childCounts = new Map<string, number>();
+
+  for (const topic of topics) {
+    if (topic.parentId) {
+      childCounts.set(topic.parentId, (childCounts.get(topic.parentId) ?? 0) + 1);
+    }
+  }
+
+  // Match the public topic query: ancestor-aware configs and question pools,
+  // plus exact tag-slug matches. Collapse pairs in PostgreSQL before transfer.
+  const batchSize = 1000;
+  for (let offset = 0; offset < eligibleQuizzes.length; offset += batchSize) {
+    const ids = eligibleQuizzes.slice(offset, offset + batchSize).map(quiz => quiz.id);
+    const memberships = await prisma.$queryRaw<Array<{
+      quizId: string; topicId: string; includeAncestors: boolean;
+    }>>(Prisma.sql`
+      WITH eligible AS (
+        SELECT unnest(ARRAY[${Prisma.join(ids)}]::text[]) AS "quizId"
+      )
+      SELECT c."quizId", c."topicId", true AS "includeAncestors"
+      FROM "QuizTopicConfig" c JOIN eligible e ON e."quizId" = c."quizId"
+      UNION
+      SELECT p."quizId", q."topicId", true AS "includeAncestors"
+      FROM "QuizQuestionPool" p
+      JOIN eligible e ON e."quizId" = p."quizId"
+      JOIN "Question" q ON q.id = p."questionId"
+      UNION
+      SELECT r."quizId", t.id AS "topicId", false AS "includeAncestors"
+      FROM "QuizTagRelation" r JOIN eligible e ON e."quizId" = r."quizId"
+      JOIN "QuizTag" tag ON tag.id = r."tagId"
+      JOIN "Topic" t ON t.slug = tag.slug
+    `);
+    for (const { quizId, topicId, includeAncestors } of memberships) {
+      const visited = new Set<string>();
+      let current = byId.get(topicId);
+      while (current && !visited.has(current.id)) {
+        visited.add(current.id);
+        const quizIds = counts.get(current.id) ?? new Set<string>();
+        quizIds.add(quizId);
+        counts.set(current.id, quizIds);
+        current = includeAncestors && current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+  }
+
+  const withCounts = (topic: (typeof topics)[number]) => ({
+    ...topic,
+    _count: {
+      quizTopicConfigs: counts.get(topic.id)?.size ?? 0,
+      children: childCounts.get(topic.id) ?? 0,
+    },
+  });
+  const hubs = topics.filter(topic =>
+    !sportsContainers.has(topic.id) && (
+      topic.schemaType === "SPORT" ||
+      (topic.schemaType === "NONE" && topic.parentId !== null && sportsContainers.has(topic.parentId)) ||
+      (topic.parentId === null && topic.slug === "general" &&
+        topic.schemaType === "NONE" && (counts.get(topic.id)?.size ?? 0) > 0)
+    )
+  ).map(withCounts).sort((a, b) => a.name.localeCompare(b.name));
+
+  const hubIds = new Set(hubs.map(hub => hub.id));
+  const children = topics.flatMap(topic => {
+    const parent = topic.parentId ? byId.get(topic.parentId) : undefined;
+    if (!parent || !hubIds.has(parent.id) || !counts.get(topic.id)?.size || hubIds.has(topic.id)) return [];
+    return [{ ...withCounts(topic), parent: { name: parent.name, slug: parent.slug } }];
+  }).sort((a, b) => a.parent.name.localeCompare(b.parent.name) || a.name.localeCompare(b.name));
+
+  return { hubs, children };
+});
+
 export async function getRootTopics() {
-  const roots = await prisma.topic.findMany({
-    where: {
-      parentId: null
-    },
-    orderBy: { name: "asc" },
-    include: {
-      _count: {
-        select: {
-          quizTopicConfigs: true,
-          children: true
-        }
-      },
-      children: {
-        include: {
-          _count: {
-            select: {
-              quizTopicConfigs: true,
-              children: true
-            }
-          },
-          children: {
-            select: {
-              _count: {
-                select: { quizTopicConfigs: true }
-              }
-            }
-          }
-        },
-        orderBy: { name: "asc" }
-      }
-    }
-  });
-
-  if (roots.length === 1) {
-    // We know children are included because we requested them in the query above
-    const l1Topics = roots[0].children as Array<typeof roots[0]['children'][0] & {
-      _count: { quizTopicConfigs: number; children: number };
-      children: Array<{ _count: { quizTopicConfigs: number } }>;
-    }>;
-
-    return l1Topics.map(topic => ({
-      ...topic,
-      _count: {
-        ...topic._count,
-        quizTopicConfigs: topic._count.quizTopicConfigs + topic.children.reduce((acc, child) => acc + child._count.quizTopicConfigs, 0)
-      }
-    }));
-  }
-
-  return roots;
+  return (await getSportDiscovery()).hubs;
 }
 
-/**
- * Get featured topics (top by quiz count) for the topics browse page
- * Shows topics that have quizzes OR are popular sports categories
- */
 export async function getFeaturedTopics(limit = 6) {
-  const popularSports = ['Cricket', 'Football (Soccer)', 'Tennis', 'Basketball', 'Baseball', 'Golf', 'Rugby', 'American Football', 'Boxing', 'MMA'];
-
-  // Check if we have a single root
-  const rootCount = await prisma.topic.count({ where: { parentId: null } });
-
-  if (rootCount === 1) {
-    // If single root, we want to feature its children (Level 1 topics)
-    const topics = await prisma.topic.findMany({
-      where: {
-        parent: { parentId: null }, // Level 1 topics
-        OR: [
-          { quizTopicConfigs: { some: {} } },
-          { children: { some: { quizTopicConfigs: { some: {} } } } }, // Quizzes in Level 2
-          { name: { in: popularSports } }
-        ]
-      },
-      include: {
-        _count: {
-          select: {
-            quizTopicConfigs: true,
-            children: true
-          }
-        },
-        children: {
-          include: {
-            _count: {
-              select: { quizTopicConfigs: true }
-            }
-          }
-        }
-      }
-    });
-
-    // Manually sort by aggregated quiz count
-    type TopicWithChildren = typeof topics[0] & {
-      children: Array<{ _count: { quizTopicConfigs: number } }>;
-    };
-
-    return (topics as TopicWithChildren[]).map(topic => ({
-      ...topic,
-      _count: {
-        ...topic._count,
-        quizTopicConfigs: topic._count.quizTopicConfigs + topic.children.reduce((acc, child) => acc + child._count.quizTopicConfigs, 0)
-      }
-    })).sort((a, b) => {
-      const countA = a._count.quizTopicConfigs;
-      const countB = b._count.quizTopicConfigs;
-      if (countB !== countA) return countB - countA;
-      return a.name.localeCompare(b.name);
-    }).slice(0, limit);
-  }
-
-  return await prisma.topic.findMany({
-    where: {
-      parentId: null,
-      OR: [
-        {
-          quizTopicConfigs: {
-            some: {} // Direct quizzes
-          }
-        },
-        {
-          children: {
-            some: {
-              quizTopicConfigs: {
-                some: {} // Quizzes through children
-              }
-            }
-          }
-        },
-        {
-          name: {
-            in: popularSports // Popular sports even without quizzes
-          }
-        }
-      ]
-    },
-    orderBy: [
-      {
-        quizTopicConfigs: { _count: "desc" }
-      },
-      { name: "asc" }
-    ],
-    take: limit,
-    include: {
-      _count: {
-        select: {
-          quizTopicConfigs: true,
-          children: true
-        }
-      }
-    }
-  });
+  return (await getRootTopics())
+    .filter(topic => topic._count.quizTopicConfigs > 0)
+    .sort((a, b) => b._count.quizTopicConfigs - a._count.quizTopicConfigs || a.name.localeCompare(b.name))
+    .slice(0, limit);
 }
 
-/**
- * Get L2 topics for popular sports (Cricket, Football, Tennis, etc.)
- * Only includes L2 topics that have quizzes
- */
 export async function getL2TopicsForPopularSports() {
-  const popularSports = ['Cricket', 'Football (Soccer)', 'Tennis', 'Basketball', 'Baseball', 'Golf', 'Rugby'];
-
-  return await prisma.topic.findMany({
-    where: {
-      parent: {
-        name: {
-          in: popularSports
-        }
-      },
-      quizTopicConfigs: {
-        some: {} // Only L2 topics that have quizzes
-      }
-    },
-    orderBy: [
-      { parent: { name: "asc" } },
-      { name: "asc" }
-    ],
-    include: {
-      parent: {
-        select: {
-          name: true,
-          slug: true
-        }
-      },
-      _count: {
-        select: { quizTopicConfigs: true }
-      }
-    }
-  });
+  return (await getSportDiscovery()).children;
 }
 
 /**

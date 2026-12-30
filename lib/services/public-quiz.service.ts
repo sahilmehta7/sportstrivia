@@ -12,6 +12,7 @@ import {
 export type { PublicQuizFilters };
 import { getTopicIdsWithDescendants } from "@/lib/services/topic.service";
 import { recordSearchQuery } from "@/lib/services/search-query.service";
+import { normalizeSportLabel } from "@/lib/sport-identity";
 
 export const publicQuizCardSelect = {
   id: true,
@@ -131,7 +132,7 @@ export async function getPublicQuizList(
     quizzes,
     pagination: buildPaginationResult(page, limit, total),
     filters: {
-      sport: filters.sport,
+      sport: filters.sport ? normalizeSportLabel(filters.sport) : undefined,
       difficulty: filters.difficulty,
       tag: filters.tag,
       topic: filters.topic,
@@ -224,9 +225,9 @@ export async function getPublicQuizFilterOptions(): Promise<QuizFilterOptions> {
   ]);
 
   return {
-    sports: sports
-      .map((item) => item.sport)
-      .filter((sport): sport is string => Boolean(sport)),
+    sports: [...new Set(sports
+      .filter(item => Boolean(item.sport?.trim()))
+      .map(item => normalizeSportLabel(item.sport)))].sort((a, b) => a.localeCompare(b)),
     difficulties: Object.values(Difficulty),
     tags,
     topics,

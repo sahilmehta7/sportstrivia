@@ -102,6 +102,35 @@ describe("personalized home payload integration", () => {
     (prisma.topic.findMany as jest.Mock).mockResolvedValue([]);
   });
 
+  it("returns only recent completed recurring history using the supplied clock", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile());
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue([]);
+    const attempt = (id: string, completedAt: Date | null) => ({
+      id, completedAt, quiz: { slug: id, title: id, descriptionImageUrl: null },
+    });
+    const now = new Date("2026-04-04T12:00:00Z");
+    const history = [
+      attempt("today", new Date("2026-04-04T09:00:00Z")),
+      attempt("yesterday", new Date("2026-04-03T09:00:00Z")),
+      attempt("stale", new Date("2026-03-20T09:00:00Z")),
+      attempt("future", new Date("2026-04-05T09:00:00Z")),
+      attempt("unfinished", null),
+    ];
+    (prisma.quizAttempt.findMany as jest.Mock).mockImplementation(async (args) =>
+      args.select?.completedAt ? history : []
+    );
+    const payload = await getPersonalizedHomePayload(mockUserId, now);
+    expect(payload.continuePlaying.map(item => [item.slug, item.lastPlayedLabel])).toEqual([
+      ["today", "Today"], ["yesterday", "Yesterday"],
+    ]);
+    expect(prisma.quizAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        completedAt: { gte: new Date("2026-03-28T12:00:00Z"), lte: now },
+      }),
+    }));
+  });
+
   it("keeps RELATED_TO_YOUR_FOLLOWS with descendant attribution labels", async () => {
     (getInterestProfileForUser as jest.Mock).mockResolvedValue(
       makeProfile({

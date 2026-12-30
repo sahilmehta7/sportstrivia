@@ -58,6 +58,18 @@ describe("getTopicGraphSchema", () => {
     expect((graph["@graph"][0] as any).mainEntity).toBeUndefined();
   });
 
+  it("does not reference a typed parent whose canonical entity is missing", () => {
+    const graph = getTopicGraphSchema({
+      topic: {
+        id: "child", name: "T20 cricket", slug: "t20", schemaType: "SPORT",
+        schemaCanonicalUrl: "https://en.wikipedia.org/wiki/Twenty20",
+        parent: { name: "Cricket", slug: "cricket", schemaType: "SPORT", schemaCanonicalUrl: null },
+      },
+      quizUrls: [],
+    });
+    expect(graph["@graph"][1]).not.toHaveProperty("broader");
+  });
+
   it("links sport topics to typed parent with broader", () => {
     const graph = getTopicGraphSchema({
       topic: {

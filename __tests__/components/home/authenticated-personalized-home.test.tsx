@@ -46,6 +46,27 @@ function makePayload(overrides?: Partial<PersonalizedHomePayload>): Personalized
 }
 
 describe("AuthenticatedPersonalizedHome", () => {
+  it("shows daily challenge first and describes completed history without implying an active run", () => {
+    render(<AuthenticatedPersonalizedHome payload={makePayload()} variant="treatment" />);
+    const history = screen.getByRole("heading", { name: "Recently played" });
+    const daily = screen.getByRole("heading", { name: "Cricket Clutch Word" });
+    expect(daily.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText("In Progress")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Resume|Play again/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Played played yesterday/i)).not.toBeInTheDocument();
+    for (const link of screen.getAllByRole("link", { name: /View quiz IPL Captains/ })) {
+      expect(link).toHaveAttribute("href", "/quizzes/ipl-captains-through-the-years");
+    }
+  });
+
+  it("does not promise another attempt when the quiz was completed today", () => {
+    const payload = makePayload();
+    payload.continuePlaying[0].lastPlayedLabel = "Today";
+    render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
+    expect(screen.getAllByRole("link", { name: /View quiz IPL Captains/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: /Resume|Play again IPL/ })).not.toBeInTheDocument();
+  });
+
   it("renders platform trending rail with truthful Trending Now semantics", () => {
     const payload = makePayload({
       rails: [
@@ -129,7 +150,7 @@ describe("AuthenticatedPersonalizedHome", () => {
     render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
 
     expect(screen.getByRole("heading", { name: /Welcome back, Sahil/i })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Continue Playing/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Recently played/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Cricket Clutch Word/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Starter Collections/i })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /Swing Kings/i }).length).toBeGreaterThanOrEqual(1);

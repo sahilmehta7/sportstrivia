@@ -331,7 +331,7 @@ export function getTopicPrimaryEntitySchema(input: TopicSchemaGraphInput["topic"
   const entityId = topicEntityId(input.slug);
   const collectionId = topicCollectionId(input.slug);
 
-  if (schemaType === "NONE") {
+  if (schemaType === "NONE" || !canonicalUrl) {
     return null;
   }
 
@@ -342,7 +342,7 @@ export function getTopicPrimaryEntitySchema(input: TopicSchemaGraphInput["topic"
   const baseEntity = {
     "@id": entityId,
     name: input.name,
-    url: canonicalUrl || url,
+    url: canonicalUrl,
     ...(input.description ? { description: input.description } : {}),
     ...(sameAs.length > 0 ? { sameAs } : canonicalUrl ? { sameAs: [canonicalUrl] } : {}),
     mainEntityOfPage: { "@id": collectionId },
@@ -352,7 +352,7 @@ export function getTopicPrimaryEntitySchema(input: TopicSchemaGraphInput["topic"
   if (schemaType === "SPORT") {
     const aliases = asStringArray(data.aliases);
     const broader =
-      input.parent && input.parent.schemaType && input.parent.schemaType !== "NONE"
+      input.parent && input.parent.schemaType && input.parent.schemaType !== "NONE" && asNonEmptyString(input.parent.schemaCanonicalUrl)
         ? { "@id": topicEntityId(input.parent.slug) }
         : undefined;
 

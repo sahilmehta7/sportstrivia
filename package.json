@@ -52,7 +52,11 @@
     "play:assets:validate": "node scripts/play-store/validate-assets.mjs",
     "play:assets:capture:prod": "node scripts/play-store/capture-screenshots-prod.mjs",
     "db:questions:long": "tsx scripts/export-long-questions.ts",
-    "optimize:images": "tsx scripts/optimize-static-images.ts"
+    "optimize:images": "tsx scripts/optimize-static-images.ts",
+    "fixture:db": "node scripts/fixtures/discovery-db.mjs",
+    "fixture:verify": "node --import tsx scripts/fixtures/verify-discovery.ts",
+    "fixture:browser": "node scripts/fixtures/check-discovery-browser.mjs",
+    "fixture:http": "node scripts/fixtures/check-discovery-http.mjs"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.7.4",
@@ -118,6 +122,8 @@
     "maintained node versions"
   ],
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.1",
+    "@electric-sql/pglite-socket": "0.1.1",
     "@next/bundle-analyzer": "16.2.2",
     "@next/eslint-plugin-next": "^16.0.10",
     "@playwright/test": "1.58.2",
@@ -142,6 +148,7 @@
     "globals": "^16.5.0",
     "jest": "^29.7.0",
     "jest-environment-jsdom": "30.3.0",
+    "jsdom": "26.1.0",
     "lighthouse": "^13.0.1",
     "playwright": "1.58.2",
     "postcss": "^8.4.49",

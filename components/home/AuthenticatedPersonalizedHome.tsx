@@ -33,12 +33,17 @@ export function AuthenticatedPersonalizedHome({ payload, variant }: Authenticate
           variant={variant}
         />
 
+        {payload.dailyChallenge ? (
+          <div className="motion-safe:animate-slide-up motion-reduce:animate-none">
+            <PersonalizedDailyChallengePanel challenge={payload.dailyChallenge} />
+          </div>
+        ) : null}
+
         {payload.continuePlaying.length > 0 ? (
           <section className="motion-safe:animate-slide-up motion-reduce:animate-none">
             <PersonalizedRailSectionHeader
-              eyebrow="In Progress"
-              title="Continue Playing"
-              subtitle="Resume active runs and keep your streak alive."
+              title="Recently played"
+              subtitle="Revisit your recent recurring quizzes."
             />
 
             <div className="-mx-4 overflow-x-auto px-4 pb-2 md:hidden">
@@ -57,12 +62,6 @@ export function AuthenticatedPersonalizedHome({ payload, variant }: Authenticate
               ))}
             </div>
           </section>
-        ) : null}
-
-        {payload.dailyChallenge ? (
-          <div className="motion-safe:animate-slide-up motion-reduce:animate-none">
-            <PersonalizedDailyChallengePanel challenge={payload.dailyChallenge} />
-          </div>
         ) : null}
 
         <div className="space-y-10 motion-safe:animate-slide-up motion-reduce:animate-none">

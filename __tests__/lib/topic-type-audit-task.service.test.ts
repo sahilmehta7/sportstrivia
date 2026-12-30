@@ -8,6 +8,8 @@ jest.mock("@/lib/db", () => ({
 
 jest.mock("@/lib/services/background-task.service", () => ({
   getBackgroundTaskById: jest.fn(),
+  getCurrentTaskExecutionContext: jest.fn(),
+  shouldStopTaskExecution: jest.fn(),
   markBackgroundTaskCompleted: jest.fn(),
   markBackgroundTaskFailed: jest.fn(),
   markBackgroundTaskInProgress: jest.fn(),
@@ -27,6 +29,9 @@ import { BackgroundTaskType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   getBackgroundTaskById,
+  getCurrentTaskExecutionContext,
+  markBackgroundTaskInProgress,
+  shouldStopTaskExecution,
   markBackgroundTaskCompleted,
 } from "@/lib/services/background-task.service";
 import {
@@ -41,6 +46,9 @@ describe("processTopicTypeAuditTask", () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    (getCurrentTaskExecutionContext as jest.Mock).mockResolvedValue({ taskId: "task_audit_1", attempt: 1 });
+    (markBackgroundTaskInProgress as jest.Mock).mockResolvedValue(true);
+    (shouldStopTaskExecution as jest.Mock).mockResolvedValue(false);
     process.env.OPENAI_API_KEY = "test-key";
 
     (getBackgroundTaskById as jest.Mock).mockResolvedValue({
@@ -89,7 +97,8 @@ describe("processTopicTypeAuditTask", () => {
   });
 
   afterAll(() => {
-    process.env.OPENAI_API_KEY = originalApiKey;
+    if (originalApiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = originalApiKey;
   });
 
   it("captures malformed AI output per-row and still completes the run", async () => {
@@ -113,7 +122,8 @@ describe("processTopicTypeAuditTask", () => {
             }),
           ]),
         }),
-      })
+      }),
+      1
     );
   });
 });

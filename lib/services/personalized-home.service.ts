@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/db";
+import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
 import {
   isPersonalizedHomeDiagnosticsEnabled,
   isPersonalizedHomePlayStyleBoostEnabled,
@@ -110,10 +111,10 @@ const RAIL_PRIORITY_ORDER: PersonalizedHomeRail["kind"][] = [
   "TRENDING_IN_YOUR_SPORTS",
 ];
 
-function lastPlayedLabel(date: Date): string {
-  const now = new Date();
+function lastPlayedLabel(date: Date, now: Date): string {
   const played = new Date(date);
-  const diffMs = now.getTime() - played.getTime();
+  const diffMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) -
+    Date.UTC(played.getUTCFullYear(), played.getUTCMonth(), played.getUTCDate());
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
 
   if (diffDays <= 0) return "Today";
@@ -389,15 +390,16 @@ function buildSeedAttributedItems(input: {
   return items;
 }
 
-async function getContinuePlaying(userId: string) {
+// Legacy payload and analytics name, not a resumable attempt.
+async function getRecentRecurringHistory(userId: string, now: Date) {
+  const cutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
   const attempts = await prisma.quizAttempt.findMany({
     where: {
       userId,
-      completedAt: { not: null },
+      completedAt: { gte: cutoff, lte: now },
       quiz: {
         recurringType: { not: "NONE" },
-        isPublished: true,
-        status: "PUBLISHED",
+        ...buildPublicQuizWhereClause({}, now),
       },
     },
     orderBy: { completedAt: "desc" },
@@ -428,7 +430,8 @@ async function getContinuePlaying(userId: string) {
   >();
 
   for (const attempt of attempts) {
-    if (!attempt.completedAt || !attempt.quiz?.slug || !attempt.quiz?.title) continue;
+    if (!attempt.completedAt || attempt.completedAt < cutoff || attempt.completedAt > now ||
+      !attempt.quiz?.slug || !attempt.quiz?.title) continue;
     const dayTs = new Date(attempt.completedAt).setHours(0, 0, 0, 0);
     const existing = grouped.get(attempt.quiz.slug);
 
@@ -460,7 +463,7 @@ async function getContinuePlaying(userId: string) {
       title: entry.title,
       slug: entry.slug,
       coverImageUrl: entry.coverImageUrl,
-      lastPlayedLabel: lastPlayedLabel(entry.latest),
+      lastPlayedLabel: lastPlayedLabel(entry.latest, now),
       streak: calcConsecutiveDayStreak(entry.dayTimestamps),
       daysOfWeek: buildDaysOfWeek(entry.dayTimestamps),
     }));
@@ -906,7 +909,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
       },
     }),
     getInterestProfileForUser(userId),
-    getContinuePlaying(userId),
+    getRecentRecurringHistory(userId, now),
     getDailyChallenge(userId),
     getRecentPlayStyleSignals(userId),
   ]);

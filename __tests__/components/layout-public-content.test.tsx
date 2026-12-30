@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
+import Link from "next/link";
 import { LayoutWrapper } from "@/components/LayoutWrapper";
 
 let currentPath = "/quizzes";
@@ -11,7 +12,7 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ replace: jest.fn() }),
 }));
 jest.mock("@/components/shared/MainNavigation", () => ({
-  MainNavigation: () => <nav><a href="/topics">Sports topics</a></nav>,
+  MainNavigation: () => <nav><Link href="/topics">Sports topics</Link></nav>,
 }));
 jest.mock("@/components/shared/Footer", () => ({ Footer: () => <footer>Sports Trivia</footer> }));
 jest.mock("@/components/shared/MobileBottomNav", () => ({ MobileBottomNav: () => <nav aria-label="Mobile navigation" /> }));
@@ -22,7 +23,7 @@ jest.mock("@/components/features/onboarding/PreOnboardingFlow", () => ({
 }));
 jest.mock("@/lib/analytics", () => ({ trackEvent: jest.fn() }));
 
-const content = <><h1>Football quizzes</h1><p>Test your football knowledge.</p><a href="/quizzes/lionel-messi-quiz">Lionel Messi quiz</a></>;
+const content = <><h1>Football quizzes</h1><p>Test your football knowledge.</p><Link href="/quizzes/lionel-messi-quiz">Lionel Messi quiz</Link></>;
 
 beforeEach(() => {
   currentPath = "/quizzes";

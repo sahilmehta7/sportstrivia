@@ -9,6 +9,8 @@ jest.mock("next/server", () => ({
   NextRequest: class {},
 }));
 
+jest.mock("next/cache", () => ({ revalidatePath: jest.fn() }));
+
 jest.mock("@/lib/auth-helpers", () => ({
   requireAdmin: jest.fn().mockResolvedValue({ id: "admin_1", role: "ADMIN" }),
 }));
@@ -17,6 +19,8 @@ jest.mock("@/lib/services/topic-content/pipeline.service", () => ({
   runTopicPublish: jest.fn().mockResolvedValue({ id: "snapshot_1" }),
 }));
 
+import { revalidatePath } from "next/cache";
+import { runTopicPublish } from "@/lib/services/topic-content/pipeline.service";
 import { POST } from "@/app/api/admin/topics/[id]/content/publish/route";
 
 describe("POST /api/admin/topics/[id]/content/publish", () => {
@@ -26,5 +30,7 @@ describe("POST /api/admin/topics/[id]/content/publish", () => {
     expect(body.success).toBe(true);
     expect(body.data.status).toBe("PUBLISHED");
     expect(body.data.topicId).toBe("topic_abc");
+    expect(runTopicPublish).toHaveBeenCalledWith("topic_abc");
+    expect(revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
   });
 });
