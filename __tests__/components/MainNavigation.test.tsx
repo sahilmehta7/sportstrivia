@@ -41,7 +41,18 @@ jest.mock("@/components/shared/GlobalQuizSearch", () => ({
 describe("MainNavigation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ data: { unreadCount: 0 } })));
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: jest.fn((query: string) => ({
+        media: query, matches: false,
+        addEventListener: jest.fn(), removeEventListener: jest.fn(),
+        addListener: jest.fn(), removeListener: jest.fn(),
+      })),
+    });
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it("renders loading skeleton when session is loading", () => {
     (useSession as jest.Mock).mockReturnValue({
@@ -51,7 +62,6 @@ describe("MainNavigation", () => {
 
     render(<MainNavigation />);
 
-    // This should fail initially because we haven't implemented the skeleton yet
     expect(screen.getByTestId("nav-skeleton")).toBeInTheDocument();
   });
 

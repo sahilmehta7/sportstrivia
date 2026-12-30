@@ -302,15 +302,16 @@ export function buildQuizOrderBy(
 ): Prisma.QuizOrderByWithRelationInput | Prisma.QuizOrderByWithRelationInput[] {
   switch (sortBy) {
     case "popularity":
-      return { attempts: { _count: sortOrder } };
+      return [{ attempts: { _count: sortOrder } }, { id: "asc" }];
     case "rating":
       return [
         { averageRating: sortOrder },
         { totalReviews: "desc" },
+        { id: "asc" },
       ];
     case "createdAt":
     default:
-      return { createdAt: sortOrder };
+      return [{ createdAt: sortOrder }, { id: "asc" }];
   }
 }
 

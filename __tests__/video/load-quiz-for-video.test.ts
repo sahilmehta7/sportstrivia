@@ -91,26 +91,38 @@ describe("load-quiz-for-video helpers", () => {
     expect(seeded.options[seeded.correctAnswerIndex]).toBe("England");
   });
 
-  it("uses only the first four options when computing correctAnswerIndex", () => {
-    expect(() =>
-      sanitizeQuestionForVideo({
-        order: 0,
-        quizSlug: "legends-of-the-ipl-quiz",
-        fallbackQuizTimePerQuestion: 25,
-        question: {
-          id: "q_2",
-          questionText: "Which club won this year?",
-          timeLimit: null,
-          answers: [
-            { id: "a1", answerText: "A", isCorrect: false },
-            { id: "a2", answerText: "B", isCorrect: false },
-            { id: "a3", answerText: "C", isCorrect: false },
-            { id: "a4", answerText: "D", isCorrect: false },
-            { id: "a5", answerText: "E", isCorrect: true },
-          ],
-        },
-      })
-    ).toThrow(/no correct answer configured/i);
+  it("keeps four options and includes the correct answer even when it was initially fifth", () => {
+    const result = sanitizeQuestionForVideo({
+      order: 0,
+      quizSlug: "legends-of-the-ipl-quiz",
+      question: {
+        id: "q_2",
+        questionText: "Which club won this year?",
+        timeLimit: null,
+        answers: [
+          { id: "a1", answerText: "A", isCorrect: false },
+          { id: "a2", answerText: "B", isCorrect: false },
+          { id: "a3", answerText: "C", isCorrect: false },
+          { id: "a4", answerText: "D", isCorrect: false },
+          { id: "a5", answerText: "E", isCorrect: true },
+        ],
+      },
+    });
+    expect(result.options).toEqual(["A", "B", "C", "E"]);
+    expect(result.options[result.correctAnswerIndex]).toBe("E");
+  });
+
+  it("rejects questions with no correct answer anywhere", () => {
+    expect(() => sanitizeQuestionForVideo({
+      order: 0,
+      quizSlug: "fixture",
+      question: {
+        id: "q_invalid",
+        questionText: "Invalid question",
+        timeLimit: null,
+        answers: [{ id: "a1", answerText: "A", isCorrect: false }],
+      },
+    })).toThrow(/no correct answer configured/i);
   });
 
   it("enables topic fallback for daily recurring quizzes", () => {

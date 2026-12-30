@@ -9,6 +9,8 @@ jest.mock("@/lib/db", () => ({
 
 jest.mock("@/lib/services/background-task.service", () => ({
   getBackgroundTaskById: jest.fn(),
+  getCurrentTaskExecutionContext: jest.fn(),
+  shouldStopTaskExecution: jest.fn(),
   markBackgroundTaskCompleted: jest.fn(),
   markBackgroundTaskFailed: jest.fn(),
   markBackgroundTaskInProgress: jest.fn(),
@@ -23,6 +25,9 @@ import { BackgroundTaskType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
   getBackgroundTaskById,
+  getCurrentTaskExecutionContext,
+  markBackgroundTaskInProgress,
+  shouldStopTaskExecution,
   markBackgroundTaskCompleted,
 } from "@/lib/services/background-task.service";
 import { syncTopicEntityReadiness } from "@/lib/topic-graph/topic-readiness.persistence";
@@ -31,6 +36,9 @@ import { processTopicTypeApplyTask } from "@/lib/services/topic-inference-task.s
 describe("processTopicTypeApplyTask", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (getCurrentTaskExecutionContext as jest.Mock).mockResolvedValue({ taskId: "task_apply_1", attempt: 1 });
+    (markBackgroundTaskInProgress as jest.Mock).mockResolvedValue(true);
+    (shouldStopTaskExecution as jest.Mock).mockResolvedValue(false);
     (getBackgroundTaskById as jest.Mock)
       .mockResolvedValueOnce({
         id: "task_apply_1",
@@ -90,7 +98,8 @@ describe("processTopicTypeApplyTask", () => {
             targetSchemaType: "SPORT",
           },
         ],
-      })
+      }),
+      1
     );
   });
 });
