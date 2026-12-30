@@ -164,11 +164,11 @@ export default async function GridsLobbyPage() {
                                     "text-6xl font-bold tracking-tighter lg:text-8xl uppercase leading-[0.85] font-['Barlow_Condensed',sans-serif]",
                                     getGradientText("editorial")
                                 )}>
-                                    TACTICAL <br className="hidden lg:block" /> DATA GRIDS
+                                    SPORTS <br className="hidden lg:block" /> GRID GAMES
                                 </h1>
 
                                 <p className="max-w-xl mx-auto lg:mx-0 text-xl text-muted-foreground font-semibold uppercase tracking-tight leading-tight">
-                                    Link legends across the matrix. One error ends the mission.
+                                    Match sports players to the categories at each row and column. One error ends the mission.
                                 </p>
 
                                 <div className="flex flex-wrap justify-center lg:justify-start gap-12 pt-6 border-t border-border dark:border-white/5">
@@ -202,14 +202,15 @@ export default async function GridsLobbyPage() {
                                     "text-5xl font-bold tracking-tighter uppercase font-['Barlow_Condensed',sans-serif]",
                                     getGradientText("editorial")
                                 )}>
-                                    OPERATIONAL MATRICES
+                                    AVAILABLE GRID PUZZLES
                                 </h2>
                                 <p className="max-w-xl text-lg text-muted-foreground font-semibold uppercase tracking-tight leading-tight">
-                                    Select your theater of operation. Link icons to their legends.
+                                    Choose a published grid and find the player who satisfies both categories in each cell. Read the row and column labels carefully before submitting an answer.
                                 </p>
                             </div>
                         </div>
 
+                        <p className="max-w-3xl text-muted-foreground">Grid puzzles test connections rather than multiple-choice recall: you need to know which players fit the intersecting clues. Try the interactive tutorial above before selecting a puzzle. For a different format, browse the <Link href="/quizzes" className="underline">sports trivia quizzes</Link> or explore <Link href="/topics" className="underline">sports by topic</Link>.</p>
                         <Suspense fallback={<GridsSkeleton />}>
                             <GridsList />
                         </Suspense>
