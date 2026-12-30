@@ -17,7 +17,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       select,
     }),
   ]);
-  const staticPaths = ["/", "/quizzes", "/grids", "/topics", "/leaderboard",
+  const staticPaths = ["/", "/quizzes", "/grids", "/topics",
     ...(collections.length ? ["/collections"] : [])];
   const entries = (path: string, rows: Array<{ slug: string; updatedAt: Date }>) =>
     rows.map(({ slug, updatedAt }) => ({

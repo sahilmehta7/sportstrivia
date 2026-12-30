@@ -20,10 +20,10 @@ beforeEach(() => {
   jest.mocked(prisma.collection.findMany).mockResolvedValue([{ slug: "football-legends", updatedAt }] as never);
 });
 
-test("includes canonical public content and published collections, not private challenges", async () => {
+test("includes canonical public content and published collections, not private challenges or the utility leaderboard", async () => {
   const entries = await sitemap();
   expect(entries.map(entry => entry.url)).toEqual([
-    "/", "/quizzes", "/grids", "/topics", "/leaderboard", "/collections",
+    "/", "/quizzes", "/grids", "/topics", "/collections",
     "/quizzes/messi", "/topics/football", "/grids/football-grid", "/collections/football-legends",
   ].map(getCanonicalUrl));
   expect(entries.find(entry => entry.url === getCanonicalUrl("/"))?.lastModified).toBeUndefined();
