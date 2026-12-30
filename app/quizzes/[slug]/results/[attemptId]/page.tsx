@@ -33,6 +33,8 @@ import { ReviewSection, ReviewSectionSkeleton } from "@/components/quiz/results/
 
 import { GridResultsPage } from "@/components/grid/GridResultsPage";
 
+export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+
 interface QuizResultsPageProps {
   params: Promise<{ slug: string; attemptId: string }>;
   searchParams?: Promise<Record<string, string | string[]>>;

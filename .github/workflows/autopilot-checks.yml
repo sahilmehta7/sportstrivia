@@ -38,7 +38,7 @@ jobs:
       - run: npm ci
       - run: npx prisma validate
       - run: npm run prisma:generate
-      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts __tests__/lib/autopilot-mcp-tools.test.ts __tests__/lib/backup.table-config.test.ts
+      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts __tests__/lib/autopilot-mcp-tools.test.ts __tests__/lib/backup.table-config.test.ts __tests__/lib/public-sitemap.test.ts __tests__/components/layout-public-content.test.tsx __tests__/components/pre-onboarding-dialog.test.tsx __tests__/components/auth-interest-onboarding-gate.test.tsx
       - name: Verify deployment migrations against PostgreSQL
         run: |
           scratch=$(mktemp -d ./.migration-check.XXXXXX)

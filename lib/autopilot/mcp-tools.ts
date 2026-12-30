@@ -129,6 +129,7 @@ export async function generateQuiz(ownerId: string, input: z.infer<typeof genera
 async function changeQuiz(
   input: Revision, apply: (tx: Prisma.TransactionClient, quiz: Quiz) => Promise<unknown>,
   published = false,
+  allowPublishedSeo = false,
 ) {
   await assertRestoreUnlocked();
   try {
@@ -138,7 +139,9 @@ async function changeQuiz(
       if (!matchesQuizRevision(quiz, input.contentHash)) throw new ConflictError("Read the quiz again to get its latest revision.");
       const batch = await tx.autopilotBatch.findUnique({ where: { quizId: quiz.id }, select: { id: true } });
       if (batch) throw new ConflictError("Manage this quiz through its Autopilot batch.");
-      if (published ? quiz.status !== "PUBLISHED" || !quiz.isPublished : quiz.status !== "DRAFT" || quiz.isPublished) {
+      const isLive = quiz.status === "PUBLISHED" && quiz.isPublished;
+      const isDraft = quiz.status === "DRAFT" && !quiz.isPublished;
+      if (published ? !isLive : !isDraft && !(allowPublishedSeo && isLive)) {
         throw new ConflictError(published ? "This quiz is already offline." : "This operation requires an unpublished draft.");
       }
       await apply(tx, quiz);
@@ -155,9 +158,14 @@ async function changeQuiz(
   }
 }
 
-export function updateQuiz(input: z.infer<typeof updateQuizSchema>) {
+export function updateQuiz(input: z.infer<typeof updateQuizSchema>, hasPublishScope = false) {
   const { quizId, contentHash, ...data } = input;
-  return changeQuiz({ quizId, contentHash }, tx => tx.quiz.update({ where: { id: quizId }, data }));
+  // Published changes are restricted to search metadata, require both write and
+  // publish privileges at the MCP boundary, and retain the revision/batch guards.
+  const seoOnly = Object.keys(data).length > 0 &&
+    Object.keys(data).every(key => ["seoTitle", "seoDescription", "seoKeywords"].includes(key));
+  return changeQuiz({ quizId, contentHash }, tx => tx.quiz.update({ where: { id: quizId }, data }),
+    false, hasPublishScope && seoOnly);
 }
 
 function assertFixed(quiz: Quiz) {

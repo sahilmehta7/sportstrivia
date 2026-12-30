@@ -2,6 +2,8 @@ import { auth } from "@/lib/auth";
 import { ChallengesClient } from "./ChallengesClient";
 import { getChallengesForUserDashboard } from "@/lib/services/challenge.service";
 
+export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+
 type DashboardChallenge = Awaited<
   ReturnType<typeof getChallengesForUserDashboard>
 >["activeChallenges"][number];

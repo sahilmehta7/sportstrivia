@@ -2,6 +2,8 @@
 import { auth } from "@/lib/auth";
 import GridResultsClient from "@/components/grid/GridResultsClient";
 
+export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+
 interface PageProps {
     params: Promise<{ slug: string; attemptId: string }>;
 }
