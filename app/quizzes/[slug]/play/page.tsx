@@ -5,6 +5,8 @@ import { QuizPlayClient } from "@/components/quiz/QuizPlayClient";
 import { ImmaculateGrid } from "@/components/grid/ImmaculateGrid";
 import { getAttemptLimitStatus } from "@/lib/services/attempt-limit.service";
 
+export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+
 interface QuizPlayPageProps {
   params: Promise<{ slug: string }>;
 }

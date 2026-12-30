@@ -46,6 +46,30 @@ function ensureArray<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : [];
 }
 
+async function getRelatedQuizzes(quizId: string, sport: string | null, topicIds: string[]) {
+  if (!sport && !topicIds.length) return [];
+  const sports = sport && ["football", "soccer"].includes(sport.toLowerCase()) ? ["Football", "Soccer"] : sport ? [sport] : [];
+  try {
+    return await prisma.quiz.findMany({
+      where: {
+        id: { not: quizId },
+        isPublished: true,
+        status: "PUBLISHED",
+        OR: [
+          ...sports.map(name => ({ sport: { equals: name, mode: "insensitive" as const } })),
+          ...(topicIds.length ? [{ topicConfigs: { some: { topicId: { in: topicIds } } } }] : []),
+        ],
+      },
+      orderBy: [{ title: "asc" }, { id: "asc" }],
+      select: { slug: true, title: true },
+      take: 6,
+    });
+  } catch {
+    // Related content must not make the primary quiz unavailable.
+    return [];
+  }
+}
+
 export const dynamic = 'auto';
 
 // Revalidate page execution every 5 minutes, though inner data has its own cache controls
@@ -77,8 +101,7 @@ export async function generateMetadata({ params }: QuizDetailPageProps): Promise
 
   const heroImageUrl = getValidImageUrl(quiz.descriptionImageUrl);
   const meta = generateQuizMetaTags(quiz);
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "");
-  const canonicalUrl = baseUrl ? `${baseUrl}/quizzes/${quiz.slug}` : undefined;
+  const canonicalUrl = getCanonicalUrl(`/quizzes/${quiz.slug}`);
 
   return {
     title: meta.title,
@@ -88,7 +111,7 @@ export async function generateMetadata({ params }: QuizDetailPageProps): Promise
       title: meta.ogTitle,
       description: meta.ogDescription,
       type: "website",
-      ...(canonicalUrl ? { url: canonicalUrl } : {}),
+      url: canonicalUrl,
       ...(heroImageUrl ? { images: [{ url: heroImageUrl }] } : {}),
     },
     twitter: {
@@ -97,7 +120,7 @@ export async function generateMetadata({ params }: QuizDetailPageProps): Promise
       description: meta.ogDescription,
       ...(heroImageUrl ? { images: [heroImageUrl] } : {}),
     },
-    ...(canonicalUrl ? { alternates: { canonical: canonicalUrl } } : {}),
+    alternates: { canonical: canonicalUrl },
   };
 }
 
@@ -190,12 +213,21 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
       },
     })),
   });
+  const relatedTopics = topicConfigs.map(config => config.topicId);
+  const relatedQuizzes = quiz.isPublished && quiz.status === "PUBLISHED"
+    ? await getRelatedQuizzes(quiz.id, quiz.sport, relatedTopics)
+    : [];
   return (
     <>
       <JsonLdScript scriptKey={`quiz-jsonld-${quiz.id}`} data={quizSchema} />
 
       <main className="relative min-h-screen pt-12 pb-24 lg:pt-20">
         <PageContainer>
+          <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <Link href="/" className="hover:text-foreground">Home</Link><span aria-hidden="true">/</span>
+            <Link href="/quizzes" className="hover:text-foreground">Sports Quizzes</Link><span aria-hidden="true">/</span>
+            <span aria-current="page">{quiz.title}</span>
+          </nav>
           <div className="flex flex-col lg:flex-row gap-12 lg:gap-16">
 
             {/* Main Content Area */}
@@ -273,7 +305,7 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
                     ) : (
                       <Link href={`/quizzes/${quiz.slug}/play`} className="w-full sm:w-auto">
                         <Button variant="athletic" size="xl" className="w-full group">
-                          INITIALIZE MISSION
+                          PLAY QUIZ
                           <ArrowRight className="ml-3 h-5 w-5 group-hover:translate-x-2 transition-transform" />
                         </Button>
                       </Link>
@@ -333,6 +365,21 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
             </aside>
           </div>
 
+          {relatedQuizzes.length > 0 && (
+            <section className="mt-12 space-y-4" aria-labelledby="related-quizzes-heading">
+              <h2 id="related-quizzes-heading" className="text-2xl font-bold">Related sports quizzes</h2>
+              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {relatedQuizzes.map(related => (
+                  <li key={related.slug}>
+                    <Link href={`/quizzes/${related.slug}`} className="block rounded-lg border border-border bg-card p-4 font-semibold hover:text-primary">
+                      {related.title}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Link href="/quizzes" className="text-sm font-semibold text-primary">Explore all sports quizzes</Link>
+            </section>
+          )}
           <div className="pt-12">
             <QuizCommentsSection
               quizSlug={quiz.slug}

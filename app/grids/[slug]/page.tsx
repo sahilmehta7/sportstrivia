@@ -16,6 +16,7 @@ import { PageContainer } from "@/components/shared/PageContainer";
 import { cn } from "@/lib/utils";
 import { getBlurCircles, getGradientText } from "@/lib/showcase-theme";
 import { formatPlayerCount } from "@/lib/quiz-formatters";
+import { getCanonicalUrl } from "@/lib/next-seo-config";
 
 interface GridDetailPageProps {
     params: Promise<{ slug: string }>;
@@ -27,11 +28,14 @@ export async function generateMetadata({ params }: GridDetailPageProps): Promise
         where: { slug },
     });
 
-    if (!grid) return { title: "Grid Not Found" };
+    if (!grid || grid.status !== "PUBLISHED") return { title: "Grid Not Found", robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+    const url = getCanonicalUrl(`/grids/${grid.slug}`);
 
     return {
         title: `${grid.title} | Immaculate Grid`,
         description: grid.description || "Can you solve this immaculate sports grid?",
+        alternates: { canonical: url },
+        openGraph: { title: grid.title, description: grid.description || "Can you solve this immaculate sports grid?", type: "website", url },
     };
 }
 

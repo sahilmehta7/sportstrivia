@@ -13,7 +13,8 @@ import { Search, Activity, Binary } from "lucide-react";
 import Link from "next/link";
 
 export const metadata: Metadata = {
-  title: "Discovery Matrix | Sports Trivia",
+  title: "Search Sports Trivia",
+  robots: { index: false, follow: true, googleBot: { index: false, follow: true } },
   description: "Search and discover sports trivia quizzes by name, sport, topic, tags, and more.",
 };
 

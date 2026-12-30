@@ -57,9 +57,9 @@ const draft = {
   } })),
 };
 
-function transaction(batch: unknown = null) {
+function transaction(batch: unknown = null, revision = draft) {
   const tx = {
-    quiz: { findUnique: jest.fn().mockResolvedValue(draft), update: jest.fn() },
+    quiz: { findUnique: jest.fn().mockResolvedValue(revision), update: jest.fn() },
     autopilotBatch: { findUnique: jest.fn().mockResolvedValue(batch) },
   };
   jest.mocked(prisma.$transaction).mockImplementation(callback => callback(tx as never));
@@ -182,4 +182,38 @@ test("registers each tool once and shows quiz creators their generation job stat
   const batch = await (await rpc("tools/call", params)).json();
   expect(JSON.parse(batch.result.content[0].text)).toMatchObject({ kind: "autopilot" });
   expect(batches.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: quizId, requestedBy: "owner" } }));
+});
+
+
+test("requires publish privileges for SEO-only changes to a live quiz", async () => {
+  const live = { ...draft, status: "PUBLISHED", isPublished: true };
+  const tx = transaction(null, live);
+  const args = { quizId, contentHash: hashContent(live), seoTitle: "Football Trivia Quiz" };
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set([quizWriteScope]) });
+  const denied = await rpc("tools/call", { name: "update_quiz", arguments: args });
+  expect((await denied.json()).result.isError).toBe(true);
+  expect(tx.quiz.update).not.toHaveBeenCalled();
+
+  jest.clearAllMocks();
+  jest.mocked(authorizeMcp).mockResolvedValue({ subject: "owner", scopes: new Set([quizWriteScope, publishScope]) });
+  const accepted = await rpc("tools/call", { name: "update_quiz", arguments: args });
+  const result = (await accepted.json()).result;
+  expect(result.isError).toBeUndefined();
+  expect(JSON.parse(result.content[0].text)).toMatchObject({ quizId, slug: "football", status: "PUBLISHED", isPublished: true });
+  expect(tx.quiz.update).toHaveBeenCalledWith({ where: { id: quizId }, data: { seoTitle: "Football Trivia Quiz" } });
+  expect(revalidateTag).toHaveBeenCalledWith("quiz-football", { expire: 0 });
+  expect(revalidatePath).toHaveBeenCalledWith("/quizzes/football");
+  expect(revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
+});
+
+test("published SEO permission does not allow changing editorial content or bypass revision and batch protections", async () => {
+  const live = { ...draft, status: "PUBLISHED", isPublished: true };
+  const tx = transaction(null, live);
+  const args = { quizId, contentHash: hashContent(live), seoDescription: "History, teams and legends." };
+  await expect(updateQuiz({ ...args, title: "A changed title" }, true)).rejects.toThrow("unpublished draft");
+  await expect(updateQuiz({ ...args, contentHash: "a".repeat(64) }, true)).rejects.toThrow("latest revision");
+  expect(tx.quiz.update).not.toHaveBeenCalled();
+  const batched = transaction({ id: "batch" }, live);
+  await expect(updateQuiz(args, true)).rejects.toThrow("Autopilot batch");
+  expect(batched.quiz.update).not.toHaveBeenCalled();
 });

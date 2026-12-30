@@ -1,116 +1,34 @@
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
+import { getCanonicalUrl } from "@/lib/next-seo-config";
 
-export const revalidate = 3600; // 1 hour
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://www.sportstrivia.in";
-
-  let quizzes: Array<{ slug: string; updatedAt: Date }> = [];
-  let topics: Array<{ slug: string; updatedAt: Date }> = [];
-
-  try {
-    quizzes = await prisma.quiz.findMany({
-      where: {
-        isPublished: true,
-        status: "PUBLISHED",
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
-    });
-
-    topics = await prisma.topic.findMany({
-      where: {
-        indexEligible: true,
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
-    });
-  } catch (error) {
-    console.warn("[sitemap] Falling back to static routes. Reason:", error);
-  }
-
-  // Static pages
-  let grids: Array<{ slug: string; updatedAt: Date }> = [];
-
-  try {
-    grids = await prisma.gridQuiz.findMany({
-      where: {
-        status: "PUBLISHED",
-      },
-      select: {
-        slug: true,
-        updatedAt: true,
-      },
-    });
-  } catch (error) {
-    console.warn("[sitemap] Skipping grid entries. Reason:", error);
-  }
-
-  const staticPages: MetadataRoute.Sitemap = [
-    {
-      url: baseUrl,
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/quizzes`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/grids`,
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/topics`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-    },
-    {
-      url: `${baseUrl}/leaderboard`,
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/challenges`,
-      lastModified: new Date(),
-      changeFrequency: 'daily',
-      priority: 0.7,
-    },
+  // Never replace a valid sitemap with a partial one after a database error.
+  const published = { isPublished: true, status: "PUBLISHED" as const };
+  const select = { slug: true, updatedAt: true } as const;
+  const [quizzes, topics, grids, collections] = await Promise.all([
+    prisma.quiz.findMany({ where: published, select }),
+    prisma.topic.findMany({ where: { indexEligible: true }, select }),
+    prisma.gridQuiz.findMany({ where: { status: "PUBLISHED" }, select }),
+    prisma.collection.findMany({
+      where: { status: "PUBLISHED", quizzes: { some: { quiz: published } } },
+      select,
+    }),
+  ]);
+  const staticPaths = ["/", "/quizzes", "/grids", "/topics", "/leaderboard",
+    ...(collections.length ? ["/collections"] : [])];
+  const entries = (path: string, rows: Array<{ slug: string; updatedAt: Date }>) =>
+    rows.map(({ slug, updatedAt }) => ({
+      url: getCanonicalUrl(`${path}/${slug}`),
+      lastModified: updatedAt,
+    }));
+  return [
+    ...staticPaths.map(path => ({ url: getCanonicalUrl(path) })),
+    ...entries("/quizzes", quizzes),
+    ...entries("/topics", topics),
+    ...entries("/grids", grids),
+    ...entries("/collections", collections),
   ];
-
-  // Quiz pages
-  const quizPages: MetadataRoute.Sitemap = quizzes.map((quiz) => ({
-    url: `${baseUrl}/quizzes/${quiz.slug}`,
-    lastModified: quiz.updatedAt,
-    changeFrequency: 'weekly',
-    priority: 0.8,
-  }));
-
-  // Topic pages
-  const topicPages: MetadataRoute.Sitemap = topics.map((topic) => ({
-    url: `${baseUrl}/topics/${topic.slug}`,
-    lastModified: topic.updatedAt,
-    changeFrequency: 'weekly',
-    priority: 0.7,
-  }));
-
-  const gridPages: MetadataRoute.Sitemap = grids.map((grid) => ({
-    url: `${baseUrl}/grids/${grid.slug}`,
-    lastModified: grid.updatedAt,
-    changeFrequency: 'weekly',
-    priority: 0.8,
-  }));
-
-  return [...staticPages, ...quizPages, ...topicPages, ...gridPages];
 }

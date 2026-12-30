@@ -168,7 +168,7 @@ const tools = [
   ...editorialTools,
   { name: "create_quiz", description: "Create an unpublished standard quiz directly from supplied questions without starting Autopilot or Reel generation.", scope: quizWriteScope, inputSchema: objectSchema({ requestId: { type: "string", pattern: "^[A-Za-z0-9_-]{8,80}$" }, quiz: { type: "object" } }, ["requestId", "quiz"]), annotations: { idempotentHint: true, openWorldHint: false } },
   { name: "generate_quiz", description: "Queue website-only quiz generation and return a job ID immediately. Use get_job_status to retrieve the unpublished draft when ready.", scope: quizWriteScope, inputSchema: objectSchema({ requestId, topic: quizBrief.properties.topic, sport: quizBrief.properties.sport, difficulty: quizBrief.properties.difficulty, numQuestions: quizBrief.properties.numQuestions, instructions: { type: "string", maxLength: 1000 } }, ["requestId", "topic", "sport", "difficulty", "numQuestions"]), annotations: { idempotentHint: true, openWorldHint: true } },
-  { name: "update_quiz", description: "Update quiz metadata and SEO using the latest content hash.", scope: quizWriteScope, inputSchema: objectSchema({ ...revisionRef, title: string, description: { type: ["string", "null"] }, sport: string, difficulty: { enum: ["EASY", "MEDIUM", "HARD"] }, seoTitle: string, seoDescription: string, seoKeywords: { type: "array", items: string } }, revisionFields), annotations: { idempotentHint: false, openWorldHint: false } },
+  { name: "update_quiz", description: "Update quiz metadata and SEO using the latest content hash. Published quizzes accept SEO-only edits with both quiz-write and publish scopes; gameplay content and Autopilot batches remain protected.", scope: quizWriteScope, inputSchema: objectSchema({ ...revisionRef, title: string, description: { type: ["string", "null"] }, sport: string, difficulty: { enum: ["EASY", "MEDIUM", "HARD"] }, seoTitle: string, seoDescription: string, seoKeywords: { type: "array", items: string } }, revisionFields), annotations: { idempotentHint: false, openWorldHint: false } },
   {
     name: "add_quiz_questions",
     description: "Add multiple-choice questions to an unpublished fixed standard quiz using its latest content hash.",
@@ -340,7 +340,7 @@ export async function POST(request: Request) {
     switch (tool.name) {
       case "create_quiz": return rpc(id, text(await mcpTools.createQuiz(principal.subject, mcpTools.createQuizSchema.parse(args))));
       case "generate_quiz": return rpc(id, text(await mcpTools.generateQuiz(principal.subject, mcpTools.generateQuizSchema.parse(args))));
-      case "update_quiz": return rpc(id, text(await mcpTools.updateQuiz(mcpTools.updateQuizSchema.parse(args))));
+      case "update_quiz": return rpc(id, await releaseResult(mcpTools.updateQuiz(mcpTools.updateQuizSchema.parse(args), principal.scopes.has(publishScope))));
       case "add_quiz_questions": return rpc(id, text(await mcpTools.addQuizQuestions(mcpTools.addQuestionsSchema.parse(args))));
       case "remove_quiz_questions": return rpc(id, text(await mcpTools.removeQuizQuestions(mcpTools.removeQuestionsSchema.parse(args))));
       case "validate_quiz": return rpc(id, text(await mcpTools.validateQuiz(mcpTools.validateQuizSchema.parse(args))));

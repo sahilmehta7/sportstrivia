@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { GridGame } from "@/components/grid/GridGame";
 import { redirect } from "next/navigation";
 
+export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
+
 interface PageProps {
     params: Promise<{ slug: string }>;
 }

@@ -24,16 +24,16 @@ export const dynamic = 'auto';
 export const revalidate = 3600; // Revalidate every hour
 
 export const metadata: Metadata = {
-  title: "Sports Trivia Quiz Rails | Browse by Sport",
+  title: "Sports Quizzes by Sport",
   description:
-    "Explore sports trivia in horizontal rails built by sport. Jump into deep quiz libraries, daily challenges, featured collections, and fresh releases.",
+    "Play sports trivia quizzes across cricket, football, tennis, basketball and more. Explore daily challenges, topics and curated collections.",
   alternates: {
     canonical: "/quizzes",
   },
   openGraph: {
-    title: "Sports Trivia Quiz Rails",
+    title: "Sports Quizzes by Sport",
     description:
-      "Browse quizzes by sport with horizontal rails, daily challenges, and featured collections to find your next trivia run.",
+      "Browse sports quizzes, daily challenges and curated collections by sport and topic.",
     url: "/quizzes",
     type: "website",
   },

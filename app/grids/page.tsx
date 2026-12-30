@@ -13,6 +13,12 @@ import { GridTutorialCard } from "@/components/grid/GridTutorialCard";
 
 export const dynamic = "force-dynamic";
 
+export const metadata = {
+  title: "Sports Immaculate Grid Games",
+  description: "Play sports grid puzzles and match players to their teams, achievements and sporting records.",
+  alternates: { canonical: "/grids" },
+};
+
 function GridsSkeleton() {
     return (
         <div className="grid gap-8 md:grid-cols-2 lg:grid-cols-3">
