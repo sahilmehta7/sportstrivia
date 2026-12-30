@@ -25,21 +25,15 @@ export function LandingPage() {
       </Suspense>
 
       {/* Featured Content Sections */}
-      <section className="py-24 bg-muted/30">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <Suspense fallback={<FeaturedQuizzesSkeleton />}>
-            <FeaturedQuizzes />
-          </Suspense>
-        </div>
-      </section>
+      <div className="border-y border-border bg-muted/30">
+        <Suspense fallback={<FeaturedQuizzesSkeleton />}>
+          <FeaturedQuizzes />
+        </Suspense>
+      </div>
 
-      <section className="py-24">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6">
-          <Suspense fallback={<PopularTopicsSkeleton />}>
-            <PopularTopics />
-          </Suspense>
-        </div>
-      </section>
+      <Suspense fallback={<PopularTopicsSkeleton />}>
+        <PopularTopics />
+      </Suspense>
 
       {/* Process & Methodology */}
       <HowItWorks />

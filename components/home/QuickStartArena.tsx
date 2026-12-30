@@ -1,104 +1,34 @@
-"use client";
-
-import { cn } from "@/lib/utils";
-import { getGradientText } from "@/lib/showcase-theme";
-import { Trophy, ArrowRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { ShowcaseButton } from "@/components/showcase/ui/buttons/Button";
+import { PageContainer } from "@/components/shared/PageContainer";
 
-const arenas = [
-    {
-        sport: "Football",
-        description: "The beautiful game. Test your knowledge of leagues, legends, and history.",
-        color: "from-emerald-500 to-teal-400",
-        glow: "shadow-neon-lime/20",
-        href: "/quizzes?sport=Football"
-    },
-    {
-        sport: "Basketball",
-        description: "From NBA classics to streetball legends. Dunk into the deepest stats.",
-        color: "from-orange-500 to-red-400",
-        glow: "shadow-neon-orange/20",
-        href: "/quizzes?sport=Basketball"
-    },
-    {
-        sport: "Cricket",
-        description: "The gentleman's game. Master the world of Test, ODI, and T20 trivia.",
-        color: "from-blue-500 to-indigo-400",
-        glow: "shadow-neon-cyan/20",
-        href: "/quizzes?sport=Cricket"
-    },
-    {
-        sport: "Tennis",
-        description: "Grand slams and court masters. Ace every question in the quiz.",
-        color: "from-yellow-400 to-orange-400",
-        glow: "shadow-neon-yellow/20",
-        href: "/quizzes?sport=Tennis"
-    }
+const sports = [
+  { name: "Cricket", description: "Tests, ODIs, T20s and the players who shaped them." },
+  { name: "Football", description: "Clubs, World Cups, European competitions and legends." },
+  { name: "Tennis", description: "Grand Slams, rivalries and champions." },
+  { name: "Basketball", description: "NBA history, great teams and unforgettable seasons." },
 ];
 
 export function QuickStartArena() {
-    return (
-        <section className="px-4 py-20 sm:px-6 lg:py-32 bg-black/20">
-            <div className="mx-auto max-w-7xl">
-                <div className="mb-16 flex flex-col md:flex-row md:items-end justify-between gap-8">
-                    <div className="max-w-2xl">
-                        <h2 className={cn("text-4xl font-black tracking-tighter sm:text-6xl mb-4 uppercase", getGradientText("accent"))}>
-                            CHOOSE YOUR <br /> INITIAL ARENA
-                        </h2>
-                        <p className="text-lg text-muted-foreground font-medium">
-                            Don&apos;t wait for the tour. Jump straight into the action in your favorite category.
-                        </p>
-                    </div>
-                    <Link href="/quizzes">
-                        <ShowcaseButton variant="glass" size="lg" className="group">
-                            VIEW PLAYBOOK
-                            <ArrowRight className="ml-2 h-4 w-4 group-hover:translate-x-1 transition-transform" />
-                        </ShowcaseButton>
-                    </Link>
-                </div>
-
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-                    {arenas.map((arena, index) => (
-                        <Link key={index} href={arena.href} className="group">
-                            <div className={cn(
-                                "relative h-full rounded-[2.5rem] p-8 glass border-white/5 transition-all duration-500",
-                                "group-hover:border-white/20 group-hover:-translate-y-2",
-                                arena.glow
-                            )}>
-                                {/* Background Glow */}
-                                <div className={cn("absolute inset-0 rounded-[2.5rem] bg-gradient-to-br opacity-0 group-hover:opacity-10 transition-opacity", arena.color)} />
-
-                                <div className="relative z-10 space-y-6">
-                                    <div className="flex justify-between items-start">
-                                        <div className={cn("rounded-2xl p-4 bg-white/5 border border-white/10 group-hover:border-white/30 transition-colors")}>
-                                            <Trophy className={cn("h-8 w-8 bg-gradient-to-br bg-clip-text text-transparent", arena.color)} />
-                                        </div>
-                                    </div>
-
-                                    <div>
-                                        <h3 className="text-2xl font-black tracking-tight mb-2 uppercase">
-                                            {arena.sport}
-                                        </h3>
-                                        <p className="text-sm leading-relaxed text-muted-foreground font-medium line-clamp-2">
-                                            {arena.description}
-                                        </p>
-                                    </div>
-
-                                    <div className="pt-4 flex items-center justify-between">
-                                        <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">
-                                            PLAY QUIZZES
-                                        </span>
-                                        <div className="h-8 w-8 rounded-full bg-white/5 flex items-center justify-center group-hover:bg-primary group-hover:text-white transition-all">
-                                            <ArrowRight className="h-4 w-4" />
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </Link>
-                    ))}
-                </div>
-            </div>
-        </section>
-    );
+  return (
+    <section className="py-10 sm:py-16">
+      <PageContainer className="space-y-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <h2 className="font-[family-name:var(--font-barlow-condensed)] text-3xl font-bold tracking-tight sm:text-4xl">Choose a sport</h2>
+          <Link href="/topics" className="font-semibold underline underline-offset-4">All sports</Link>
+        </div>
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {sports.map(({ name, description }) => (
+            <li key={name}>
+              <Link href={`/quizzes?sport=${name}`} className="surface-public group flex h-full min-h-36 flex-col gap-2 p-5 transition-colors hover:border-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+                <h3 className="text-xl font-bold group-hover:underline">{name}</h3>
+                <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+                <ArrowRight aria-hidden="true" className="mt-auto size-5" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </PageContainer>
+    </section>
+  );
 }

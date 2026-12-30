@@ -1,14 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { SearchContext } from "@prisma/client";
-import { auth } from "@/lib/auth";
-import { getRootTopics, getFeaturedTopics, getL2TopicsForPopularSports } from "@/lib/services/topic.service";
-import {
-  getRecentSearchQueriesForUser,
-  getTrendingSearchQueries,
-} from "@/lib/services/search-query.service";
+import { getRootTopics, getFeaturedTopics } from "@/lib/services/topic.service";
 import { TopicsContent } from "@/components/topics/TopicsContent";
-import { ShowcaseThemeProvider } from "@/components/showcase/ShowcaseThemeProvider";
 import { PageContainer } from "@/components/shared/PageContainer";
 
 export const metadata: Metadata = {
@@ -35,198 +28,50 @@ export const metadata: Metadata = {
 export const dynamic = 'auto';
 export const revalidate = 3600; // Revalidate every hour
 
-// Color pairs matching the showcase design
-const colorPairs = [
-  { dark: "#7c2d12", light: "#fde68a" },
-  { dark: "#065f46", light: "#bbf7d0" },
-  { dark: "#1e3a8a", light: "#bfdbfe" },
-  { dark: "#7c3aed", light: "#e9d5ff" },
-  { dark: "#9d174d", light: "#fecdd3" },
-  { dark: "#0f172a", light: "#cbd5f5" },
-  { dark: "#14532d", light: "#bef264" },
-  { dark: "#92400e", light: "#fed7aa" },
-];
+type RootTopic = Awaited<ReturnType<typeof getRootTopics>>[number];
 
-// Server Component for critical topics data (featured topics)
-async function FeaturedTopicsData() {
-  const featuredTopics = await getFeaturedTopics(6);
-
-  const featuredItems = featuredTopics.map((topic, index) => ({
+function toTopicItem(topic: RootTopic) {
+  return {
     id: topic.id,
     title: topic.name,
     description: topic.description,
     href: `/topics/${topic.slug}`,
-    accentDark: colorPairs[index % colorPairs.length].dark,
-    accentLight: colorPairs[index % colorPairs.length].light,
     quizCount: topic._count.quizTopicConfigs,
-  }));
-
-  return featuredItems;
+  };
 }
 
-// Server Component for all topics data
-async function AllTopicsData() {
-  const [allTopics, l2Topics] = await Promise.all([
-    getRootTopics(),
-    getL2TopicsForPopularSports(),
-  ]);
-
-  const allItems = allTopics.map((topic, index) => ({
-    id: topic.id,
-    title: topic.name,
-    description: topic.description,
-    href: `/topics/${topic.slug}`,
-    accentDark: colorPairs[index % colorPairs.length].dark,
-    accentLight: colorPairs[index % colorPairs.length].light,
-    quizCount: topic._count.quizTopicConfigs,
-  }));
-
-  // Map L2 topics grouped by parent
-  const l2ItemsByParent = l2Topics.reduce((acc, topic) => {
-    const parentName = topic.parent.name;
-    if (!acc[parentName]) {
-      acc[parentName] = [];
-    }
-    acc[parentName].push({
-      id: topic.id,
-      title: topic.name,
-      description: topic.description,
-      href: `/topics/${topic.slug}`,
-      accentDark: colorPairs[Object.keys(acc).length % colorPairs.length].dark,
-      accentLight: colorPairs[Object.keys(acc).length % colorPairs.length].light,
-      quizCount: topic._count.quizTopicConfigs,
-      parentName: parentName,
-      parentSlug: topic.parent.slug,
-    });
-    return acc;
-  }, {} as Record<string, ((typeof allItems)[number] & { parentName: string; parentSlug: string })[]>);
-
-  return { allItems, l2ItemsByParent };
-}
-
-// Server Component for search suggestions
-async function SearchSuggestionsData() {
-  const session = await auth();
-  const userId = session?.user?.id;
-  let trendingTopicQueries: { query: string }[] = [];
-  let recentTopicQueries: { query: string }[] = [];
-  let allTopics: Awaited<ReturnType<typeof getRootTopics>> = [];
-
-  try {
-    [trendingTopicQueries, allTopics] = await Promise.all([
-      getTrendingSearchQueries(SearchContext.TOPIC, { limit: 8 }),
-      getRootTopics(),
-    ]);
-    if (userId) {
-      recentTopicQueries = await getRecentSearchQueriesForUser(userId, SearchContext.TOPIC, {
-        limit: 4,
-      });
-    }
-  } catch {
-    // Unable to load search telemetry, continue without it
-  }
-
-  const formatChipLabel = (value: string) =>
-    value
-      .split(" ")
-      .map((word) => (word ? word[0].toUpperCase() + word.slice(1) : word))
-      .join(" ");
-
-  const chipMap = new Map<string, { value: string; label: string }>();
-
-  trendingTopicQueries.forEach((entry) => {
-    const label = formatChipLabel(entry.query);
-    chipMap.set(entry.query, { value: entry.query, label });
-  });
-
-  recentTopicQueries.forEach((entry) => {
-    if (!chipMap.has(entry.query)) {
-      const label = formatChipLabel(entry.query);
-      chipMap.set(entry.query, { value: entry.query, label });
-    }
-  });
-
-  if (chipMap.size === 0) {
-    allTopics.slice(0, 6).forEach((topic) => {
-      const key = topic.name.toLowerCase();
-      chipMap.set(key, { value: topic.name, label: topic.name });
-    });
-  }
-
-  return Array.from(chipMap.values()).slice(0, 8);
-}
-
-// Main Server Component for topics data
 async function TopicsData() {
-  const [featuredItems, { allItems, l2ItemsByParent }, suggestedChips] = await Promise.all([
-    FeaturedTopicsData(),
-    AllTopicsData(),
-    SearchSuggestionsData(),
+  const [featured, topics] = await Promise.all([
+    getFeaturedTopics(6),
+    getRootTopics(),
   ]);
 
-  return (
-    <TopicsContent
-      featured={featuredItems}
-      topics={allItems}
-      l2TopicsByParent={l2ItemsByParent}
-      suggestedChips={suggestedChips}
-    />
-  );
+  return <TopicsContent featured={featured.map(toTopicItem)} topics={topics.map(toTopicItem)} />;
 }
 
-// Fallback for topics loading
 function TopicsFallback() {
   return (
-    <main className="relative min-h-screen overflow-hidden pt-12 pb-24 lg:pt-20">
-      <PageContainer className="space-y-20">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-10 pt-4">
-          <div className="space-y-4">
-            <div className="flex items-center gap-4">
-              <div className="h-10 w-1 rounded-full bg-primary/20" />
-              <div className="h-12 w-48 bg-muted animate-pulse" />
-            </div>
-          </div>
-          <div className="max-w-md w-full">
-            <div className="h-14 bg-muted animate-pulse" />
-          </div>
+    <div className="pb-16 pt-8 sm:pt-12" aria-busy="true" aria-label="Loading sports topics">
+      <PageContainer className="space-y-8 sm:space-y-12">
+        <div className="space-y-3">
+          <div className="h-14 w-60 max-w-full animate-pulse bg-muted" />
+          <div className="h-5 w-96 max-w-full animate-pulse bg-muted" />
+          <div className="h-12 w-96 max-w-full animate-pulse bg-muted" />
         </div>
-
-        <section className="space-y-10">
-          <div className="flex items-center gap-4">
-            <div className="h-4 w-1 rounded-full bg-secondary/20" />
-            <div className="h-8 w-64 bg-muted animate-pulse" />
-          </div>
-
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 3 }).map((_, index) => (
-              <div key={index} className="h-64 bg-muted animate-pulse" />
-            ))}
-          </div>
-        </section>
-
-        <section className="space-y-10">
-          <div className="flex items-center gap-4">
-            <div className="h-4 w-1 rounded-full bg-primary/20" />
-            <div className="h-8 w-48 bg-muted animate-pulse" />
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 8 }).map((_, index) => (
-              <div key={index} className="h-24 bg-muted animate-pulse" />
-            ))}
-          </div>
-        </section>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 9 }, (_, index) => (
+            <div key={index} className="surface-public min-h-28 animate-pulse bg-muted" />
+          ))}
+        </div>
       </PageContainer>
-    </main>
+    </div>
   );
 }
 
-export default async function TopicsPage() {
+export default function TopicsPage() {
   return (
-    <ShowcaseThemeProvider>
-      <Suspense fallback={<TopicsFallback />}>
-        <TopicsData />
-      </Suspense>
-    </ShowcaseThemeProvider>
+    <Suspense fallback={<TopicsFallback />}>
+      <TopicsData />
+    </Suspense>
   );
 }

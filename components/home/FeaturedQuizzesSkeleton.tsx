@@ -1,17 +1,16 @@
+import { PageContainer } from "@/components/shared/PageContainer";
+
 export function FeaturedQuizzesSkeleton() {
   return (
-    <section className="px-4 py-16 sm:px-6 lg:py-24">
-      <div className="mx-auto max-w-7xl animate-pulse">
-        <div className="mb-12">
-          <div className="h-12 w-64 rounded-xl bg-muted/40" />
-          <div className="mt-4 h-6 w-96 rounded-lg bg-muted/20" />
-        </div>
+    <div className="py-10 sm:py-16" aria-busy="true" aria-label="Loading featured quizzes">
+      <PageContainer className="space-y-4">
+        <div className="h-10 w-52 max-w-full animate-pulse bg-muted" />
         <div className="flex gap-8 overflow-hidden">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div key={index} className="h-[400px] w-[320px] shrink-0 rounded-[2rem] border border-white/5 bg-white/5" />
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="surface-public h-64 w-[min(78vw,20rem)] shrink-0 animate-pulse bg-muted" />
           ))}
         </div>
-      </div>
-    </section>
+      </PageContainer>
+    </div>
   );
 }

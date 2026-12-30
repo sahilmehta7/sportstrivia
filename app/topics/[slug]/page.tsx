@@ -21,8 +21,8 @@ import { TopicAuthoritySection } from "@/components/topics/topic-authority-secti
 import { TopicAuthorityContainer } from "@/components/topics/topic-authority-container";
 import { FeaturedTradingCardsCarousel } from "@/components/quizzes/featured-trading-cards-carousel";
 import { ModernFilterBar } from "@/components/quizzes/modern-filter-bar";
+import { formatQuizDuration } from "@/lib/quiz-formatters";
 import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
-import { getSportGradient } from "@/lib/quiz-formatters";
 import { QuizPagination } from "@/components/quizzes/quiz-pagination";
 import { StreakIndicator } from "@/components/shared/StreakIndicator";
 import { TopicDescription } from "@/components/topics/TopicDescription";
@@ -121,15 +121,6 @@ async function fetchFeaturedQuizzesForTopic(topicIds: string[]): Promise<PublicQ
     select: publicQuizCardSelect,
     take: 6,
   });
-}
-
-function hashString(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash << 5) - hash + value.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
 }
 
 function sanitizeTopicSnippet(raw: string | null | undefined, topicName: string): string {
@@ -517,9 +508,8 @@ export default async function TopicDetailPage({
             {listing.quizzes.length > 0 ? (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {listing.quizzes.map((quiz) => {
-                  const gradient = getSportGradient(quiz.sport, hashString(`${quiz.title}`));
-                  const durationLabel = quiz.duration ? `${Math.round(quiz.duration / 60)} MIN` : "FLEX";
-                  const playersLabel = `${(quiz._count?.attempts || 0).toLocaleString()} PLAYERS`;
+                  const durationLabel = formatQuizDuration(quiz.duration);
+                  const attemptsLabel = `${(quiz._count?.attempts || 0).toLocaleString()} attempts`;
                   const difficultyLabel = (quiz.difficulty || "MEDIUM").toString();
 
                   return (
@@ -530,14 +520,10 @@ export default async function TopicDetailPage({
                       badgeLabel={quiz.sport || quiz.difficulty || "Quiz"}
                       metaPrimaryLabel="Duration"
                       metaPrimaryValue={durationLabel}
-                      metaSecondaryLabel="Players"
-                      metaSecondaryValue={playersLabel}
+                      metaSecondaryLabel="Attempts"
+                      metaSecondaryValue={attemptsLabel}
                       metaTertiaryLabel="Difficulty"
                       metaTertiaryValue={difficultyLabel}
-                      durationLabel={durationLabel}
-                      playersLabel={playersLabel}
-                      difficultyLabel={difficultyLabel}
-                      accent={gradient}
                       coverImageUrl={quiz.descriptionImageUrl}
                       href={`/quizzes/${quiz.slug}`}
                     />

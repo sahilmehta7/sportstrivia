@@ -4,7 +4,7 @@ import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
 import { SearchPaginationClient } from "@/components/showcase/ui/SearchPaginationClient";
 import { getPublicQuizList, type PublicQuizListItem } from "@/lib/services/public-quiz.service";
 import { searchTopics } from "@/lib/services/topic.service";
-import { formatPlayerCount, formatQuizDuration, getSportGradient } from "@/lib/quiz-formatters";
+import { formatQuizDuration } from "@/lib/quiz-formatters";
 import { validateSearchQuery } from "@/lib/validations/search.schema";
 import { PageContainer } from "@/components/shared/PageContainer";
 import { getBlurCircles, getGradientText } from "@/lib/showcase-theme";
@@ -70,23 +70,19 @@ export default async function SearchPage({
 
   const toCardProps = (quiz: PublicQuizListItem) => {
     const durationLabel = formatQuizDuration(quiz.duration ?? null);
-    const playersLabel = `${formatPlayerCount(quiz._count?.attempts)} Players`;
+    const attemptsLabel = `${(quiz._count?.attempts ?? 0).toLocaleString()} attempts`;
     const badgeLabel = quiz.sport ?? quiz.difficulty ?? "Quiz";
     const difficultyLabel = (quiz.difficulty ?? "MEDIUM").toString();
-    const accent = getSportGradient(quiz.sport);
     return {
       title: quiz.title,
       badgeLabel,
       metaPrimaryLabel: "Duration",
       metaPrimaryValue: durationLabel,
-      metaSecondaryLabel: "Players",
-      metaSecondaryValue: playersLabel,
+      metaSecondaryLabel: "Attempts",
+      metaSecondaryValue: attemptsLabel,
       metaTertiaryLabel: "Difficulty",
       metaTertiaryValue: difficultyLabel,
-      durationLabel,
-      playersLabel,
-      difficultyLabel,
-      accent,
+      href: `/quizzes/${quiz.slug}`,
       coverImageUrl: quiz.descriptionImageUrl || undefined,
     } as const;
   };

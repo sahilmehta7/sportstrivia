@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
 
 describe("ShowcaseQuizCard", () => {
-  it("renders optional context and CTA labels", () => {
+  it("renders context, sport and a truthful detail-link action", () => {
     render(
       <ShowcaseQuizCard
         id="quiz-1"
@@ -25,7 +25,12 @@ describe("ShowcaseQuizCard", () => {
     expect(screen.getByText("IN PROGRESS")).toBeInTheDocument();
     expect(screen.queryByText("RESUME")).not.toBeInTheDocument();
     expect(screen.getByText("Premier League Trivia")).toBeInTheDocument();
-    expect(screen.queryByText("Football")).not.toBeInTheDocument();
+    expect(screen.getByText("Football")).toBeInTheDocument();
+    expect(screen.getByText("View quiz")).toBeInTheDocument();
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/quizzes/premier-league");
+    // sr-only metadata uses absolute positioning; the card must own its containing block.
+    expect(screen.getByRole("link")).toHaveClass("relative");
+    expect(screen.getByText("Duration:")).toHaveClass("sr-only");
     expect(screen.getByText("10 MIN")).toBeInTheDocument();
     expect(screen.getByText("120 Players")).toBeInTheDocument();
     expect(screen.getByText("MEDIUM")).toBeInTheDocument();

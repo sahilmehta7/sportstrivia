@@ -13,9 +13,17 @@ const browser = await chromium.launch({
 try {
   for (const [name, viewport] of [
     ["desktop", { width: 1440, height: 950 }],
+    ["tablet", { width: 768, height: 1024 }],
     ["mobile", { width: 390, height: 844 }],
-  ]) {
-    const context = await browser.newContext({ viewport, colorScheme: "dark", serviceWorkers: "block" });
+    ["small-mobile", { width: 360, height: 780 }],
+  ]) for (const colorScheme of ["dark", "light"]) {
+    const context = await browser.newContext({ viewport, colorScheme, serviceWorkers: "block" });
+    // Model a browser without PWA support while the fixture blocks workers.
+    // Otherwise Workbox attempts registration and throws on the blocked result.
+    await context.addInitScript(theme => {
+      Reflect.deleteProperty(Navigator.prototype, "serviceWorker");
+      localStorage.setItem("theme", theme);
+    }, colorScheme);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -28,15 +36,37 @@ try {
     for (const [route, slug] of [["/topics", "topics"], ["/quizzes", "quizzes"], ["/quizzes?sport=Football", "football"], ["/topics/cricket", "cricket"], ["/", "home"]]) {
       const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 60000 });
       assert.ok(response?.ok(), `${name}: ${route} response ${response?.status()}`);
-      await page.locator("h1").first().waitFor({ state: "visible", timeout: 30000 });
+      await page.locator("h1:visible").first().waitFor({ state: "visible", timeout: 30000 });
+      assert.ok(await page.locator("html").evaluate((element, theme) => element.classList.contains(theme), colorScheme), "Expected theme applied");
       if (slug === "topics") {
         await page.locator('a[href="/topics/cricket"]').first().waitFor({ state: "visible" });
         assert.ok(await page.locator('a[href="/topics/football"]').count());
         assert.equal(await page.locator('a[href="/topics/sports"]').count(), 0);
+        assert.equal(await page.locator('a[href="/topics/cricket"]').count(), 1);
+        const search = page.getByRole("searchbox", { name: "Search sports topics" });
+        await search.fill("  no match  ");
+        await page.getByRole("status").filter({ hasText: "No sports match" }).waitFor();
+        assert.equal(await page.locator('a[href="/topics/cricket"]').count(), 0);
+        await page.getByRole("button", { name: "Clear search" }).press("Enter");
+        assert.ok(await search.evaluate(element => element.ownerDocument.activeElement === element), "Clear search returns keyboard focus");
+        assert.equal(await search.inputValue(), "");
+        await page.locator('a[href="/topics/cricket"]').waitFor();
       }
       if (slug === "quizzes") {
         await page.locator('a[href="/topics/badminton"]').first().waitFor({ state: "visible" });
-        await page.getByRole("heading", { name: "Football", exact: true }).waitFor();
+        const rail = page.getByRole("region", { name: "Football quizzes", exact: true });
+        await rail.waitFor();
+        const geometry = await rail.evaluate(element => ({ width: element.clientWidth, content: element.scrollWidth }));
+        if (geometry.content > geometry.width + 1) {
+          const right = page.getByRole("button", { name: "Scroll Football quizzes right" });
+          await right.waitFor({ state: "visible" });
+          assert.equal(await right.isEnabled(), true);
+          const before = await rail.evaluate(element => element.scrollLeft);
+          await right.press("Enter");
+          await page.waitForFunction(({ element, before }) => element.scrollLeft > before + 1, { element: await rail.elementHandle(), before });
+        } else {
+          assert.equal(await page.getByRole("button", { name: "Scroll Football quizzes right" }).count(), 0);
+        }
       }
       if (slug === "football") {
         await page.getByText("World Cup Legends", { exact: true }).first().waitFor({ state: "visible" });
@@ -47,13 +77,13 @@ try {
       if (slug === "cricket") {
         await page.getByText("IPL Finals: The Deciders", { exact: true }).first().waitFor({ state: "visible" });
       }
-      await page.screenshot({ path: `${dir}/${name}-${slug}.png`, fullPage: true });
+      await page.screenshot({ path: `${dir}/${name}-${colorScheme}-${slug}.png`, fullPage: true });
       const geometry = await page.locator("html").evaluate(element => ({
         viewport: element.clientWidth,
         width: element.scrollWidth,
       }));
       assert.ok(geometry.width <= geometry.viewport + 2, `${name} ${route}: horizontal page overflow ${JSON.stringify(geometry)}`);
-      console.log(`PASS: ${name} ${route}`);
+      console.log(`PASS: ${name}/${colorScheme} ${route}`);
     }
     assert.deepEqual(errors, [], `${name} browser page errors`);
     await context.close();

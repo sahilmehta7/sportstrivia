@@ -1,89 +1,29 @@
-"use client";
-
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { BookOpen, ArrowRight, Target, ShieldCheck } from "lucide-react";
-import { getGradientText } from "@/lib/showcase-theme";
+import { PageContainer } from "@/components/shared/PageContainer";
 
 export function HeroSection() {
   return (
-    <section className="relative overflow-hidden bg-background px-4 py-20 sm:px-6 lg:py-40">
-      {/* Background Pattern - Subtle Editorial Grid */}
-      <div className="absolute inset-0 -z-10 opacity-[0.03]"
-        style={{ backgroundImage: 'radial-gradient(#000 1px, transparent 1px)', backgroundSize: '40px 40px' }} />
-
-      <div className="relative z-10 mx-auto max-w-7xl min-w-0">
-        <div className="flex min-w-0 flex-col items-center gap-16 lg:flex-row lg:gap-24">
-
-          {/* Left Column: Content */}
-          <div className="flex-1 min-w-0 space-y-10 text-left">
-            <div className="inline-flex items-center gap-3 px-3 py-1 border-l-4 border-accent bg-accent/5">
-              <ShieldCheck className="h-4 w-4 text-accent" />
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-accent">Professional Edition</p>
-            </div>
-
-            <div className="space-y-6">
-              <h1 className={cn(
-                "break-words text-5xl font-bold uppercase leading-[0.8] tracking-tighter sm:text-7xl lg:text-9xl font-['Barlow_Condensed',sans-serif]",
-                "text-foreground"
-              )}>
-                THE ULTIMATE <br />
-                <span className={getGradientText("editorial")}>SPORTS IQ TEST</span>
-              </h1>
-
-              <p className="max-w-xl text-lg sm:text-xl font-medium text-muted-foreground/90 leading-relaxed">
-                Join the quiz where sports knowledge meets professional competition.
-                Challenge your limits across every major league and claim your place among the elite.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-4 pt-4">
-              <Link href="/auth/signin" className="w-full sm:w-auto">
-                <Button
-                  size="xl"
-                  className="w-full sm:min-w-[240px] gap-3 font-bold uppercase tracking-widest text-base rounded-none shadow-athletic"
-                >
-                  Start The Challenge
-                  <ArrowRight className="h-5 w-5" />
-                </Button>
-              </Link>
-
-              <Link href="/quizzes" className="w-full sm:w-auto">
-                <Button
-                  size="xl"
-                  variant="outline"
-                  className="w-full sm:min-w-[240px] gap-3 font-bold uppercase tracking-widest text-base rounded-none border-2"
-                >
-                  Explore Archives
-                  <BookOpen className="h-5 w-5" />
-                </Button>
-              </Link>
-            </div>
-
-          </div>
-
-          {/* Right Column: Featured Image / Visual */}
-          <div className="w-full max-w-xl flex-1 lg:max-w-none">
-            <div className="relative aspect-[4/5] bg-muted overflow-hidden border-8 border-foreground shadow-[20px_20px_0px_0px_rgba(0,0,0,1)] dark:shadow-[20px_20px_0px_0px_rgba(255,255,255,0.1)] group">
-              {/* This would be a high-quality sports action shot in production */}
-              <div className="absolute inset-0 bg-gradient-to-t from-foreground/80 to-transparent flex flex-col justify-end p-12 text-background">
-                <p className="text-xs font-bold uppercase tracking-widest mb-2 text-accent">Quiz Spotlight</p>
-                <h2 className="text-4xl font-bold font-['Barlow_Condensed',sans-serif] uppercase mb-4">NBA Teams Quiz</h2>
-                <Link href="/quizzes/nba-teams-quiz" className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-widest group-hover:gap-4 transition-all">
-                  Take The Quiz <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-
-              {/* Decorative Elements */}
-              <div className="absolute top-0 right-0 p-8">
-                <Target className="h-16 w-16 text-background/20" />
-              </div>
-            </div>
+    <section className="border-b border-border bg-background py-12 sm:py-20 lg:py-28">
+      <PageContainer>
+        <div className="max-w-4xl space-y-6">
+          <h1 className="font-[family-name:var(--font-barlow-condensed)] text-5xl font-bold leading-[0.96] tracking-tight sm:text-7xl lg:text-8xl">
+            Sports trivia for real fans
+          </h1>
+          <p className="max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
+            Test your knowledge of iconic matches, legendary players and sporting history. Find your next quiz, from cricket to football and beyond.
+          </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <Button asChild size="lg" className="rounded-none bg-accent text-accent-foreground hover:bg-accent/90">
+              <Link href="/quizzes">Explore quizzes <ArrowRight aria-hidden="true" className="size-5" /></Link>
+            </Button>
+            <Button asChild variant="outline" size="lg" className="rounded-none">
+              <Link href="/auth/signin">Sign in</Link>
+            </Button>
           </div>
         </div>
-
-      </div>
+      </PageContainer>
     </section>
   );
 }
