@@ -23,9 +23,10 @@ describe("public SEO headings and evidence-based copy", () => {
     expect(html.match(/<h2\b/g)).toHaveLength(3);
     expect(html).not.toMatch(/<h4\b/);
   });
-  it("shows a real quiz spotlight without unsupported rating claims", () => {
+  it("has a real catalogue entry point without a hard-coded spotlight or unsupported claims", () => {
     const html = renderToStaticMarkup(<HeroSection />);
-    expect(html).toContain('/quizzes/nba-teams-quiz');
+    expect(html).toContain('href="/quizzes"');
+    expect(html).not.toContain('/quizzes/nba-teams-quiz');
     expect(html).not.toContain("10k+ Athletes");
     expect(html).not.toContain("4.9/5.0");
   });

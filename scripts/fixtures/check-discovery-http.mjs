@@ -9,7 +9,8 @@ const cases = [
   ["/quizzes", ["Cricket", "Football", "Badminton"], ['a[href="/topics/badminton"]']],
   ["/quizzes?sport=Football", ["The European Cup", "World Cup Legends", "Premier League History"], ['a[href="/quizzes/world-cup-legends"]']],
   ["/topics/cricket", ["Cricket", "IPL Finals: The Deciders"], ['a[href="/quizzes/ipl-finals-deciders"]']],
-  ["/", [], ['a[href="/quizzes"]']],
+  ["/", ["Sports trivia for real fans"], ['a[href="/quizzes"]']],
+  ["/search?search=World%20Cup", ["World Cup Legends"], ['a[href="/quizzes/world-cup-legends"]']],
 ];
 for (const [route, expectedText, selectors] of cases) {
   const response = await fetch(new URL(route, base));
@@ -19,7 +20,10 @@ for (const [route, expectedText, selectors] of cases) {
   assert.ok(doc.querySelector("h1"), `${route} missing h1`);
   for (const text of expectedText) assert.ok(doc.body.textContent.includes(text), `${route} missing ${text}`);
   for (const selector of selectors) assert.ok(doc.querySelector(selector), `${route} missing ${selector}`);
-  if (route === "/topics") assert.equal(doc.querySelector('a[href="/topics/sports"]'), null);
+  if (route === "/topics") {
+    assert.equal(doc.querySelector('a[href="/topics/sports"]'), null);
+    assert.equal(doc.querySelectorAll('a[href="/topics/cricket"]').length, 1);
+  }
   if (route.includes("?sport=Football")) {
     assert.equal(doc.querySelector('a[href="/quizzes/super-bowl-history"]'), null);
     assert.equal(doc.querySelector('a[href="/quizzes/cricket-captains"]'), null);
