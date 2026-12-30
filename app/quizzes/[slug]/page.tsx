@@ -96,7 +96,11 @@ export async function generateMetadata({ params }: QuizDetailPageProps): Promise
   const quiz = await getCachedQuiz(slug);
 
   if (!quiz || !quiz.isPublished || quiz.status !== "PUBLISHED") {
-    return { title: "Quiz not found", description: "The requested quiz could not be found." };
+    return {
+      title: "Quiz not found",
+      description: "The requested quiz could not be found.",
+      robots: { index: false, follow: true, googleBot: { index: false, follow: true } },
+    };
   }
 
   const heroImageUrl = getValidImageUrl(quiz.descriptionImageUrl);
@@ -335,7 +339,7 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <Trophy className="h-5 w-5 text-primary" />
-                    <h3 className="text-sm font-black uppercase tracking-[0.2em]">Quiz Leaders</h3>
+                    <h2 className="text-sm font-black uppercase tracking-[0.2em]">Quiz Leaders</h2>
                   </div>
                 </div>
 

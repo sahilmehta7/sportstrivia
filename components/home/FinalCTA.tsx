@@ -33,7 +33,7 @@ export function FinalCTA() {
           </h2>
 
           <p className="mx-auto max-w-2xl text-xl sm:text-2xl text-background/80 font-medium leading-relaxed uppercase tracking-tight">
-            Join thousands of elite sports fans who challenge their instincts daily.
+            Challenge your sports knowledge with a new quiz today.
             Your legacy starts the moment you enter the quiz.
           </p>
 

@@ -69,9 +69,9 @@ export function Footer() {
               },
             ].map((column) => (
               <div key={column.heading} className="space-y-6">
-                <h4 className="text-sm font-black uppercase italic tracking-widest text-accent border-l-2 border-accent pl-3">
+                <h2 className="text-sm font-black uppercase italic tracking-widest text-accent border-l-2 border-accent pl-3">
                   {column.heading}
-                </h4>
+                </h2>
                 <ul className="space-y-3">
                   {column.links.map((link) => (
                     <li key={`${column.heading}-${link.label}`}>

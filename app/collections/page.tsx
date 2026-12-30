@@ -18,11 +18,17 @@ export default async function CollectionsPage() {
   return (
     <main className="min-h-screen pb-24">
       <PageContainer className="pt-6 md:pt-12">
-        <CollectionRail
-          title="Collections"
-          subtitle="Guided quiz journeys organized by sport, team, event, and challenge style."
-          items={payload.collections}
-        />
+        <header className="mb-6 space-y-2">
+          <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Sports Quiz Collections</h1>
+          <p className="text-muted-foreground">
+            Explore curated quizzes grouped by sport, team, tournament and challenge. Choose a collection to play through its quizzes and track your progress.
+          </p>
+        </header>
+        {payload.collections.length > 0 ? (
+          <CollectionRail title="Available collections" items={payload.collections} />
+        ) : (
+          <p className="text-muted-foreground">No collections are available yet.</p>
+        )}
       </PageContainer>
     </main>
   );
