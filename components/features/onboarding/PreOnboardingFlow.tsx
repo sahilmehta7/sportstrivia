@@ -64,11 +64,14 @@ const SWIPE_THRESHOLD = 56;
 
 export function PreOnboardingFlow({ onFinish, onSkip, onStepChange }: PreOnboardingFlowProps) {
   const [stepIndex, setStepIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const gestureStart = useRef<{ x: number; y: number } | null>(null);
   const hasExitedFlow = useRef(false);
   const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
+    const previousFocus = document.activeElement;
+    dialogRef.current?.focus();
     const previousOverflow = document.body.style.overflow;
     const previousOverscrollBehavior = document.body.style.overscrollBehavior;
 
@@ -78,6 +81,9 @@ export function PreOnboardingFlow({ onFinish, onSkip, onStepChange }: PreOnboard
     return () => {
       document.body.style.overflow = previousOverflow;
       document.body.style.overscrollBehavior = previousOverscrollBehavior;
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
     };
   }, []);
 
@@ -209,7 +215,7 @@ export function PreOnboardingFlow({ onFinish, onSkip, onStepChange }: PreOnboard
     : { duration: 0.28, ease: "easeOut" as const };
 
   return (
-    <div className="fixed inset-0 z-[120] overflow-hidden bg-background text-foreground">
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Welcome to Sports Trivia" tabIndex={-1} className="fixed inset-0 z-[120] overflow-hidden bg-background text-foreground">
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.06),_transparent_45%)]" />
       <div
         className="absolute inset-0 opacity-[0.05]"

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React from "react";
 import { usePathname } from "next/navigation";
 import { MainNavigation } from "@/components/shared/MainNavigation";
 import { MobileBottomNav } from "@/components/shared/MobileBottomNav";
@@ -28,8 +28,7 @@ export function LayoutWrapper({ children }: { children: React.ReactNode }) {
 
   // Hide mobile bottom nav during quiz attempts for a cleaner interface
   const isQuizPlayRoute = pathname.startsWith('/quizzes/') && pathname.includes('/play');
-  const isEligibleAppEntryPath = useMemo(() => APP_ENTRY_PATHS.includes(pathname), [pathname]);
-  const shouldShowNeutralShell = isDetectingMobileAppContext && !isQuizPlayRoute;
+  const isEligibleAppEntryPath = APP_ENTRY_PATHS.includes(pathname);
   const shouldShowOnboardingFirst =
     !isDetectingMobileAppContext &&
     shouldShowPreOnboardingContext &&
@@ -42,44 +41,22 @@ export function LayoutWrapper({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  if (shouldShowNeutralShell) {
-    return (
-      <div className="public-shell flex min-h-screen flex-col overflow-x-clip bg-background">
-        <main className="flex-1 min-w-0 overflow-x-clip">
-          <MobileAppPreOnboardingGate
-            isDetectingMobileAppContext={isDetectingMobileAppContext}
-            shouldShowPreOnboardingContext={shouldShowPreOnboardingContext}
-          />
-        </main>
-      </div>
-    );
-  }
-
-  if (shouldShowOnboardingFirst) {
-    return (
-      <div className="public-shell flex min-h-screen flex-col overflow-x-clip bg-background">
-        <main className="flex-1 min-w-0 overflow-x-clip">
-          <MobileAppPreOnboardingGate
-            isDetectingMobileAppContext={isDetectingMobileAppContext}
-            shouldShowPreOnboardingContext={shouldShowPreOnboardingContext}
-          />
-        </main>
-      </div>
-    );
-  }
-
+  // Public content must be present in the server HTML and remain mounted during
+  // onboarding. The installed-app flow is an overlay, not a replacement page.
   return (
     <div className="public-shell flex min-h-screen flex-col overflow-x-clip bg-background">
-      <MainNavigation />
-      <main className={cn("flex-1 min-w-0 overflow-x-clip", !isQuizPlayRoute && "pb-24 lg:pb-0")}>
-        {children}
-      </main>
-      <Footer />
-      {!isQuizPlayRoute && <MobileBottomNav />}
-      {!shouldShowPreOnboardingContext && !isAdminRoute && !isQuizPlayRoute && (
+      <div className="contents" inert={shouldShowOnboardingFirst}>
+        <MainNavigation />
+        <main className={cn("flex-1 min-w-0 overflow-x-clip", !isQuizPlayRoute && "pb-24 lg:pb-0")}>
+          {children}
+        </main>
+        <Footer />
+        {!isQuizPlayRoute && <MobileBottomNav />}
+      </div>
+      {!isDetectingMobileAppContext && !shouldShowPreOnboardingContext && !isQuizPlayRoute && (
         <OnboardingExperience />
       )}
-      {!isAdminRoute && !isQuizPlayRoute && <AuthInterestOnboardingGate />}
+      {!isDetectingMobileAppContext && !shouldShowOnboardingFirst && !isQuizPlayRoute && <AuthInterestOnboardingGate />}
       {!isAdminRoute && !isQuizPlayRoute && (
         <MobileAppPreOnboardingGate
           isDetectingMobileAppContext={isDetectingMobileAppContext}
