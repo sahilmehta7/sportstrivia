@@ -38,9 +38,7 @@ jobs:
       - run: npm ci
       - run: npx prisma validate
       - run: npm run prisma:generate
-      - run: npm test -- --runInBand --runTestsByPath lib/auth-helpers.test.ts lib/autopilot/oauth.test.ts lib/autopilot/transport.test.ts lib/autopilot/publishing.test.ts lib/autopilot/quiz-editor.test.ts lib/services/quiz-cover.test.ts lib/autopilot/first-party-oauth.test.ts lib/autopilot/oauth-grants.test.ts __tests__/lib/autopilot-mcp-tools.test.ts __tests__/lib/backup.table-config.test.ts __tests__/lib/public-sitemap.test.ts __tests__/components/seo-public-headings.test.tsx
-      - name: Run browser-oriented SEO regression tests
-        run: npm test -- --runInBand --forceExit --runTestsByPath __tests__/components/layout-public-content.test.tsx __tests__/components/pre-onboarding-dialog.test.tsx __tests__/components/auth-interest-onboarding-gate.test.tsx
+      - run: npm run lint
       - name: Verify deployment migrations against PostgreSQL
         run: |
           scratch=$(mktemp -d ./.migration-check.XXXXXX)
@@ -94,7 +92,7 @@ jobs:
           npx prisma db push
           npm test -- --runInBand --runTestsByPath tests/mcp-quiz-lifecycle-postgres.integration.test.ts
       - run: npx tsc --noEmit
-      - name: Verify quiz write integrity against native PostgreSQL
+      - name: Run the full regression suite against isolated native PostgreSQL
         env:
           RUN_QUIZ_INTEGRITY_POSTGRES_TEST: "1"
           QUIZ_INTEGRITY_NATIVE_POSTGRES: "1"
@@ -104,4 +102,32 @@ jobs:
           export DATABASE_URL="${DATABASE_URL%/*}/sportstrivia_integrity"
           export DIRECT_URL="$DATABASE_URL"
           npx prisma db push
-          npm test -- --runInBand --runTestsByPath tests/quiz-integrity-postgres.integration.test.ts
+          npm test -- --runInBand --forceExit
+      - name: Build and verify public HTTP flows without Redis
+        env:
+          AUTH_SECRET: local-ci-fixture-only-not-a-production-secret
+          AUTH_TRUST_HOST: "true"
+          DB_MAX_CONNECTIONS: "1"
+        run: |
+          export DATABASE_URL='postgresql://fixture:fixture@127.0.0.1:55439/postgres?sslmode=disable'
+          export DIRECT_URL="$DATABASE_URL"
+          unset UPSTASH_REDIS_REST_URL UPSTASH_REDIS_REST_TOKEN
+          node scripts/fixtures/discovery-db.mjs > /tmp/sportstrivia-fixture-db.log 2>&1 &
+          dbpid=$!
+          trap 'kill "$dbpid" ${apppid:-} 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            grep -q 'fixture ready' /tmp/sportstrivia-fixture-db.log && break
+            kill -0 "$dbpid" || { cat /tmp/sportstrivia-fixture-db.log; exit 1; }
+            sleep 1
+          done
+          grep -q 'fixture ready' /tmp/sportstrivia-fixture-db.log
+          npm run build
+          node node_modules/next/dist/bin/next start -p 3200 -H 127.0.0.1 > /tmp/sportstrivia-fixture-app.log 2>&1 &
+          apppid=$!
+          for i in $(seq 1 60); do
+            grep -q 'Ready' /tmp/sportstrivia-fixture-app.log && break
+            kill -0 "$apppid" || { cat /tmp/sportstrivia-fixture-app.log; exit 1; }
+            sleep 1
+          done
+          grep -q 'Ready' /tmp/sportstrivia-fixture-app.log
+          npm run fixture:http || { cat /tmp/sportstrivia-fixture-app.log; exit 1; }

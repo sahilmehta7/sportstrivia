@@ -20,6 +20,8 @@ var prismaMock: {
   quiz: { findUnique: jest.Mock };
   question: { findMany: jest.Mock };
   quizAttempt: { create: jest.Mock };
+  $queryRaw: jest.Mock;
+  $transaction: jest.Mock;
 };
 
 jest.mock("@/lib/db", () => {
@@ -33,6 +35,8 @@ jest.mock("@/lib/db", () => {
     quizAttempt: {
       create: jest.fn(),
     },
+    $queryRaw: jest.fn().mockResolvedValue([{ id: "user_123" }]),
+    $transaction: jest.fn(async (callback) => callback(prismaMock)),
   };
   return { prisma: prismaMock };
 });
@@ -72,7 +76,7 @@ describe("POST /api/attempts - attempt limit handling", () => {
       startTime: null,
       endTime: null,
       questionSelectionMode: "FIXED",
-      questionPool: [],
+      questionPool: [{ questionId: "q1", order: 0 }],
       topicConfigs: [],
       maxAttemptsPerUser: 3,
       attemptResetPeriod: AttemptResetPeriod.DAILY,
@@ -105,6 +109,10 @@ describe("POST /api/attempts - attempt limit handling", () => {
       resetAt: resetAt.toISOString(),
     });
 
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(checkAttemptLimit.mock.invocationCallOrder[0]);
+    expect(prismaMock.quizAttempt.create).not.toHaveBeenCalled();
     expect(requireAuth).toHaveBeenCalledTimes(1);
     expect(prismaMock.quiz.findUnique).toHaveBeenCalledTimes(1);
     expect(checkAttemptLimit).toHaveBeenCalledWith(

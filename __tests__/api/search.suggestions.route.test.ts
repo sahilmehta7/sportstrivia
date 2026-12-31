@@ -20,7 +20,7 @@ jest.mock("@/lib/services/search-query.service", () => ({
 
 jest.mock("@/lib/rate-limit", () => ({
   searchSuggestionsRateLimiter: {},
-  checkRateLimitStrict: jest.fn(),
+  checkRateLimit: jest.fn(),
 }));
 
 jest.mock("@/lib/services/interest-profile.service", () => ({
@@ -37,14 +37,14 @@ import {
   getRecentSearchQueriesForUser,
   getTrendingSearchQueries,
 } from "@/lib/services/search-query.service";
-import { checkRateLimitStrict } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getInterestProfileForUser } from "@/lib/services/interest-profile.service";
 import { isSearchProfileBiasEnabled } from "@/lib/feature-flags";
 
 describe("search suggestions route", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    (checkRateLimitStrict as jest.Mock).mockResolvedValue({
+    (checkRateLimit as jest.Mock).mockResolvedValue({
       success: true,
       limit: 100,
       remaining: 99,
@@ -53,6 +53,17 @@ describe("search suggestions route", () => {
     (auth as jest.Mock).mockResolvedValue({ user: { id: "user_1" } });
     (isSearchProfileBiasEnabled as jest.Mock).mockReturnValue(true);
     (getRecentSearchQueriesForUser as jest.Mock).mockResolvedValue([]);
+  });
+
+  it("returns an uncacheable 429 when the read fallback is exhausted", async () => {
+    (checkRateLimit as jest.Mock).mockResolvedValue({ success: false, limit: 60, remaining: 0, reset: Date.now() + 60_000 });
+    const response = await GET(new Request("http://localhost/api/search/suggestions?context=TOPIC", {
+      headers: { "x-forwarded-for": "192.0.2.1, 192.0.2.2" },
+    }) as any);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Cache-Control")).toEqual("no-store");
+    expect(checkRateLimit).toHaveBeenCalledWith("192.0.2.1", expect.anything(), { maxRequests: 60, windowMs: 60_000 });
+    expect(getTrendingSearchQueries).not.toHaveBeenCalled();
   });
 
   it("dedupes profile + trending suggestions and caps to stable limit", async () => {

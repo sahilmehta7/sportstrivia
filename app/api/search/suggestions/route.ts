@@ -6,7 +6,7 @@ import {
   getRecentSearchQueriesForUser,
   getTrendingSearchQueries,
 } from "@/lib/services/search-query.service";
-import { searchSuggestionsRateLimiter, checkRateLimitStrict } from "@/lib/rate-limit";
+import { searchSuggestionsRateLimiter, checkRateLimit } from "@/lib/rate-limit";
 import { getInterestProfileForUser } from "@/lib/services/interest-profile.service";
 import { isSearchProfileBiasEnabled } from "@/lib/feature-flags";
 
@@ -26,8 +26,8 @@ function parseContext(value: string | null): SearchContext {
 export async function GET(request: NextRequest) {
   try {
     // Apply rate limiting
-    const identifier = (request as any).ip || request.headers.get("x-forwarded-for") || "anonymous";
-    const rateLimitResult = await checkRateLimitStrict(identifier, searchSuggestionsRateLimiter);
+    const identifier = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "anonymous";
+    const rateLimitResult = await checkRateLimit(identifier, searchSuggestionsRateLimiter, { maxRequests: 60, windowMs: 60_000 });
 
     if (!rateLimitResult.success) {
       return new Response(
@@ -40,10 +40,11 @@ export async function GET(request: NextRequest) {
           status: 429,
           headers: {
             "Content-Type": "application/json",
+            "Cache-Control": "no-store",
             "X-RateLimit-Limit": rateLimitResult.limit.toString(),
             "X-RateLimit-Remaining": rateLimitResult.remaining.toString(),
             "X-RateLimit-Reset": new Date(rateLimitResult.reset).toISOString(),
-            "Retry-After": Math.ceil((rateLimitResult.reset - Date.now()) / 1000).toString(),
+            "Retry-After": Math.max(1, Math.ceil((rateLimitResult.reset - Date.now()) / 1000)).toString(),
           },
         }
       );

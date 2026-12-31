@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { quizAvailability } from "@/lib/quiz-availability";
 import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
 import { requireAdmin, requireAuth } from "@/lib/auth-helpers";
+import { POST as startAttempt } from "@/app/api/attempts/route";
 import { PUT } from "@/app/api/attempts/[id]/answer/route";
 import { POST as submitText } from "@/app/api/attempts/[id]/answers/text/route";
 import { PATCH as complete } from "@/app/api/attempts/[id]/route";
@@ -77,6 +78,31 @@ suite("quiz persistence integrity", () => {
     expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(0);
   });
   const native = process.env.QUIZ_INTEGRITY_NATIVE_POSTGRES === "1" ? test : test.skip;
+  async function limitedQuiz(slug: string) {
+    return prisma.quiz.create({ data: {
+      title: slug, slug, isPublished: true, status: "PUBLISHED",
+      maxAttemptsPerUser: 1, attemptResetPeriod: "NEVER",
+      questionPool: { create: { questionId } },
+    } });
+  }
+  test("counts only competitive attempts and preserves practice mode", async () => {
+    const quiz = await limitedQuiz("integrity-attempt-practice");
+    expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
+    const first = await startAttempt(request({ quizId: quiz.id }));
+    expect(first.status).toBe(201);
+    expect((await first.json()).data.attemptLimit).toMatchObject({ max: 1, remaining: 0 });
+    expect((await startAttempt(request({ quizId: quiz.id }))).status).toBe(403);
+    expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
+    expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
+  });
+  native("admits exactly one competitive attempt under concurrent starts", async () => {
+    const quiz = await limitedQuiz("integrity-attempt-race");
+    const responses = await Promise.all(Array.from({ length: 4 }, () =>
+      startAttempt(request({ quizId: quiz.id }))
+    ));
+    expect(responses.map(response => response.status).sort()).toEqual([201, 403, 403, 403]);
+    expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
+  });
   native("rolls back rarity counts when grid answer insertion fails", async () => {
     const run = await attempt(gridId);
     // Inject failure at the real database write, not in the application.
