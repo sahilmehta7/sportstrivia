@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import type { NextRequest } from "next/server";
+import { recoverEffects } from "@/lib/services/completion-recovery.service";
 import { prisma } from "@/lib/db";
 import { quizAvailability } from "@/lib/quiz-availability";
 import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
@@ -184,6 +185,27 @@ suite("quiz persistence integrity", () => {
     } finally {
       await prisma.$executeRaw`ALTER TABLE "QuizLeaderboard" DROP CONSTRAINT integrity_reject_leaderboard`;
     }
+  });
+  test("reclaims an expired lease and checkpoints a streak notification without duplicating points", async () => {
+    const run = await attempt();
+    const work = { keys: ["streak"], topicId: null, sport: null,
+      streak: { streak: 2, longestStreak: 2, body: "Two days", day: "2026-12-31" } };
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await prisma.quizAttempt.updateMany({ where: { userId }, data: { effectsDueAt: null } });
+    await prisma.quizAttempt.update({ where: { id: run.id }, data: {
+      completedAt: new Date(), coreEffectsAppliedAt: new Date(), effectsTries: 1,
+      pendingEffects: work, effectsDueAt: new Date(Date.now() + 300000),
+    } });
+    expect(await recoverEffects(userId)).toBe(0);
+    for (let i = 0; i < 2; i++) {
+      await prisma.quizAttempt.update({ where: { id: run.id }, data: { effectsDueAt: new Date(0), pendingEffects: work } });
+      const workers = process.env.QUIZ_INTEGRITY_NATIVE_POSTGRES === "1" ? 2 : 1;
+      const counts = await Promise.all(Array.from({ length: workers }, () => recoverEffects(userId)));
+      expect(counts.reduce((a, b) => a + b, 0)).toBe(1);
+      expect((await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id } })).effectsDueAt).toBeNull();
+    }
+    expect(await prisma.notification.count({ where: { id: "quiz-streak-" + run.id } })).toBe(1);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).totalPoints).toBe(before.totalPoints);
   });
   native("rolls back rarity counts when grid answer insertion fails", async () => {
     const run = await attempt(gridId);

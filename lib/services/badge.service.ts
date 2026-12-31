@@ -547,27 +547,19 @@ export async function checkAndAwardBadges(
 
     if (shouldAward) {
       badgesToAward.push({ badgeId: badge.id, name: badge.name, description: badge.description });
-      awardedBadges.push(badge.name);
     }
   }
 
-  // Award badges in parallel
-  if (badgesToAward.length > 0) {
-    await Promise.all([
-      // Create badge records
-      ...badgesToAward.map((badge) =>
-        prisma.userBadge.create({
-          data: { userId, badgeId: badge.badgeId },
-        })
-      ),
-      // Create notifications
-      ...badgesToAward.map((badge) =>
-        createNotification(userId, "BADGE_EARNED", {
-          badgeName: badge.name,
-          badgeDescription: badge.description,
-        })
-      ),
-    ]);
+  // A concurrent completion may already have granted this badge.
+  for (const badge of badgesToAward) {
+    const grant = await prisma.userBadge.createMany({
+      data: [{ userId, badgeId: badge.badgeId }], skipDuplicates: true,
+    });
+    if (!grant.count) continue;
+    awardedBadges.push(badge.name);
+    await createNotification(userId, "BADGE_EARNED", {
+      badgeName: badge.name, badgeDescription: badge.description,
+    });
   }
 
   return awardedBadges;

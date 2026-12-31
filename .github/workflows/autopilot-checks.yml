@@ -71,11 +71,12 @@ jobs:
             prisma/migrations/20261204000000_add_autopilot_batches \
             prisma/migrations/20261204141000_sportstrivia_oauth_grants \
             prisma/migrations/20261204150000_mcp_tool_idempotency \
-            prisma/migrations/20261231121500_atomic_completion_core "$migrations/"
+            prisma/migrations/20261231121500_atomic_completion_core \
+            prisma/migrations/20261231140000_completion_recovery "$migrations/"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           applied_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
-          test "$applied_count" = 6
+          test "$applied_count" = 7
           legacy_unknown=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "QuizAttempt" WHERE "coreEffectsAppliedAt" IS NULL AND "completionBonusAwarded" IS NULL')
           test "$legacy_unknown" = 1
           backfilled_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c "SELECT COUNT(*) FROM \"UserInterestPreference\" WHERE \"userId\" = 'legacy-user' AND \"topicId\" = 'legacy-topic'")

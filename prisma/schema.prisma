@@ -658,6 +658,10 @@ model QuizAttempt {
   startedAt           DateTime     @default(now())
   completedAt         DateTime?
   coreEffectsAppliedAt DateTime?
+  pendingEffects Json?
+  effectsDueAt DateTime?
+  effectsTries Int @default(0)
+  @@index([effectsDueAt])
   completionBonusAwarded Int?
   averageResponseTime Float        @default(0)
   longestStreak       Int          @default(0)

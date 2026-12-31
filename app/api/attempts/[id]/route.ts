@@ -6,10 +6,7 @@ import { applyCompletionCore } from "@/lib/services/completion-core.service";
 import { computeQuizScale } from "@/lib/scoring/computeQuizScale";
 import { computeQuestionScore } from "@/lib/scoring/computeQuestionScore";
 import type { Prisma } from "@prisma/client";
-import { checkAndAwardBadges } from "@/lib/services/badge.service";
-import { recomputeUserProgress } from "@/lib/services/gamification.service";
-import { createNotification } from "@/lib/services/notification.service";
-import { touchCollectionProgressOnQuizCompletion } from "@/lib/services/collection.service";
+import { recoverEffects } from "@/lib/services/completion-recovery.service";
 import { z } from "zod";
 import { classifyChoice, countPersistedAnswer, withAttemptWrite } from "@/lib/services/attempt-writes.service";
 import { normalizeAnswer } from "@/lib/grid/fuzzy-match";
@@ -503,40 +500,26 @@ export async function PATCH(
                 where: { id },
                 data: {
                     score: scorePercentage, correctAnswers, passed, completedAt: core.completedAt,
+                    effectsDueAt: core.completedAt,
+                    pendingEffects: {
+                        keys: ["badges", "collections", "levels", ...(core.streakNotification ? ["streak"] : [])],
+                        topicId: attempt.quiz.topicConfigs[0]?.topicId ?? null, sport: attempt.quiz.sport ?? null,
+                        streak: core.streakNotification ?? null,
+                    },
                     coreEffectsAppliedAt: core.completedAt, completionBonusAwarded: core.bonus,
                     totalPoints: core.totalPoints, longestStreak, averageResponseTime, totalTimeSpent,
                 },
                 include: { quiz: { select: quizSelection }, userAnswers: userAnswerSelection },
             });
-            return { attempt, completedAttempt, scorePercentage, core };
+            return { completedAttempt, core };
+        });
+        after(async () => {
+            await recoverEffects(user.id);
+            // A later completion also recovers abandoned work for inactive players.
+            await recoverEffects();
         });
         if ("replay" in outcome) return outcome.replay;
-        const { attempt, completedAttempt, scorePercentage, core } = outcome;
-
-        // Core rewards are committed. Derived effects and external delivery remain best-effort
-        // until they have a durable replay worker; report individual failures.
-        after(async () => {
-            const effects = [
-                { name: "badges", run: () => checkAndAwardBadges(user.id, {
-                    quizId: attempt.quizId, topicId: attempt.quiz.topicConfigs[0]?.topicId,
-                    sport: attempt.quiz.sport || undefined, score: scorePercentage, isPracticeMode: attempt.isPracticeMode,
-                }) },
-                { name: "collections", run: () => touchCollectionProgressOnQuizCompletion(user.id, attempt.quizId) },
-                { name: "gamification", run: () => recomputeUserProgress(user.id) },
-                { name: "streak notification", run: () => core.streakNotification ? createNotification(
-                    user.id, "STREAK_UPDATED",
-                    { streak: core.streakNotification.streak, longestStreak: core.streakNotification.longestStreak },
-                    { push: { title: "Streak update", body: core.streakNotification.body,
-                        url: "/profile/me", tag: `streak:${core.streakNotification.day}`,
-                        data: { streak: core.streakNotification.streak, longestStreak: core.streakNotification.longestStreak },
-                    } },
-                ) : Promise.resolve(null) },
-            ];
-            const results = await Promise.allSettled(effects.map(effect => effect.run()));
-            results.forEach((result, i) => {
-                if (result.status === "rejected") console.error("[completion] Derived effect failed:", effects[i].name);
-            });
-        });
+        const { completedAttempt, core } = outcome;
 
         return successResponse({
             awardedBadges: [],
