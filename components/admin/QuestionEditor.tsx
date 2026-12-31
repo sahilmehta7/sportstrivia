@@ -27,18 +27,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { X, Plus, CheckCircle, Sparkles, Loader2 } from "lucide-react";
 import { TopicSelector } from "@/components/admin/TopicSelector";
-import { questionSchema, answerSchema } from "@/lib/validations/question.schema";
+import { questionSchema, editableAnswersSchema } from "@/lib/validations/question.schema";
 import { Difficulty, QuestionType } from "@prisma/client";
 import { useToast } from "@/hooks/use-toast";
 
 const questionFormSchema = questionSchema.extend({
-  answers: z
-    .array(
-      answerSchema.extend({
-        id: z.string().cuid().optional(),
-      })
-    )
-    .min(2, "At least 2 answers required"),
+  answers: editableAnswersSchema,
 });
 
 type QuestionFormValues = z.infer<typeof questionFormSchema>;

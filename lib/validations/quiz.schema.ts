@@ -1,3 +1,4 @@
+import { distinctChoices, singleCorrectAnswer } from "@/lib/validations/answer-choices";
 import { z } from "zod";
 import {
   Difficulty,
@@ -171,10 +172,8 @@ export const quizImportSchema = z.object({
       text: z.string().min(1),
       isCorrect: z.boolean(),
       imageUrl: z.string().url().optional(),
-    })).min(2).refine(
-      (answers) => answers.filter((a) => a.isCorrect).length === 1,
-      "Exactly one answer must be correct"
-    ),
+    })).min(2).refine(singleCorrectAnswer, "Exactly one answer must be correct")
+    .refine(distinctChoices, "Answers must be distinct and nonblank"),
   })).optional(),
 }).superRefine((data, ctx) => {
   if (data.playMode === PlayMode.GRID_3X3) {
@@ -210,10 +209,8 @@ export const questionsImportSchema = z.object({
       text: z.string().min(1),
       isCorrect: z.boolean(),
       imageUrl: z.string().url().optional(),
-    })).min(2).refine(
-      (answers) => answers.filter((a) => a.isCorrect).length === 1,
-      "Exactly one answer must be correct"
-    ),
+    })).min(2).refine(singleCorrectAnswer, "Exactly one answer must be correct")
+    .refine(distinctChoices, "Answers must be distinct and nonblank"),
   })).min(1),
 });
 

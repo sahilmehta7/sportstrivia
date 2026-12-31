@@ -7,6 +7,9 @@ jest.mock("@/lib/db", () => {
       findUniqueOrThrow: jest.fn(),
       update: jest.fn(),
     },
+    quizQuestionPool: { findMany: jest.fn().mockResolvedValue([{ question: { answers: [
+      { answerText: "One", isCorrect: true }, { answerText: "Two", isCorrect: false },
+    ] } }]) },
     $transaction: jest.fn(),
   };
   return { prisma };

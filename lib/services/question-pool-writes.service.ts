@@ -1,3 +1,4 @@
+import { distinctChoices, singleCorrectAnswer } from "@/lib/validations/answer-choices";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { BadRequestError, NotFoundError } from "@/lib/errors";
@@ -19,6 +20,25 @@ export async function assertLiveQuizSource(tx: Prisma.TransactionClient, quizId:
     if (!quiz._count.topicConfigs) throw new BadRequestError("A published topic quiz needs a topic configuration.");
   } else if (!quiz._count.questionPool) {
     throw new BadRequestError("A published quiz needs at least one question. Add questions or save as a draft.");
+  }
+
+  const grid = quiz.playMode === "GRID_3X3";
+  if (!grid && quiz.questionSelectionMode === "TOPIC_RANDOM") return;
+  const entries = await tx.quizQuestionPool.findMany({
+    where: { quizId, ...(grid ? {} : { question: { type: "MULTIPLE_CHOICE" } }) },
+    select: { question: { select: {
+      questionText: true, answers: { select: { answerText: true, isCorrect: true } },
+    } } },
+  });
+  for (const { question } of entries) {
+    const { answers } = question;
+    if (grid) {
+      if (!answers.some(answer => answer.isCorrect && answer.answerText.trim())) {
+        throw new BadRequestError("Each published grid cell needs at least one accepted answer.");
+      }
+    } else if (answers.length < 2 || !singleCorrectAnswer(answers) || !distinctChoices(answers)) {
+      throw new BadRequestError(`Provide at least two distinct choices and one correct answer for “${question.questionText.slice(0, 100)}”.`);
+    }
   }
 }
 
