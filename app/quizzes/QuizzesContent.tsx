@@ -3,18 +3,20 @@
 import Link from "next/link";
 import { normalizeSportLabel } from "@/lib/sport-identity";
 import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
-import type { PublicQuizListItem, PublicQuizSportRail } from "@/lib/services/public-quiz.service";
+import type { CatalogueQuiz } from "@/lib/services/public-quiz.service";
 import { QuizCardRail } from "@/components/quiz/QuizCardRail";
 import { formatQuizDuration } from "@/lib/quiz-formatters";
 
+type CardItem = Omit<CatalogueQuiz, "description">;
+
 interface QuizzesContentProps {
-  quizzes: PublicQuizListItem[];
+  quizzes: CardItem[];
   filtered?: boolean;
-  sportRails?: PublicQuizSportRail[];
+  sportRails?: Array<{ sport: string; total: number; items: CardItem[] }>;
 }
 
-function buildSportRails(quizzes: PublicQuizListItem[]) {
-  const grouped = new Map<string, PublicQuizListItem[]>();
+function buildSportRails(quizzes: CardItem[]) {
+  const grouped = new Map<string, CardItem[]>();
 
   for (const quiz of quizzes) {
     const key = normalizeSportLabel(quiz.sport);

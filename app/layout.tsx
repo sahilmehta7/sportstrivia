@@ -1,3 +1,4 @@
+import { WebVitals } from "@/components/shared/WebVitals";
 import type { Metadata, Viewport } from "next";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
@@ -172,6 +173,7 @@ export default async function RootLayout({
           }}
         />
         <GoogleAnalytics gaId={process.env.NEXT_PUBLIC_GA_ID || "G-DKRBB31VSK"} />
+        {process.env.VERCEL_ENV === "production" && <WebVitals />}
       </body>
     </html>
   );

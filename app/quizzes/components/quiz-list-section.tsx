@@ -1,23 +1,24 @@
 
 import Link from "next/link";
-import { auth } from "@/lib/auth";
-import { getPublicQuizList, getPublicQuizSportRails } from "@/lib/services/public-quiz.service";
+import { type CatalogueQuiz, getPublicQuizList, getPublicQuizSportRails } from "@/lib/services/public-quiz.service";
 import { QuizzesContent } from "@/app/quizzes/QuizzesContent";
 import {
     SearchParams, hasPublicQuizFilters, parsePublicFilters, publicQuizPageHref,
 } from "@/app/quizzes/quiz-utils";
 import { ItemListStructuredData } from "@/components/seo/ItemListStructuredData";
 
+function card({ id, title, slug, descriptionImageUrl, sport, difficulty, duration, _count }: CatalogueQuiz) {
+    return { id, title, slug, descriptionImageUrl, sport, difficulty, duration, _count: { attempts: _count.attempts } };
+}
+
 export async function QuizListSection({
     searchParams,
 }: {
     searchParams: SearchParams;
 }) {
-    const session = await auth();
-    const userId = session?.user?.id;
     const filtered = hasPublicQuizFilters(searchParams);
     const result = filtered
-        ? await getPublicQuizList(parsePublicFilters(searchParams), { telemetryUserId: userId, telemetryEnabled: false })
+        ? await getPublicQuizList(parsePublicFilters(searchParams), { telemetryEnabled: false })
         : null;
     const sportRails = result ? undefined : await getPublicQuizSportRails();
     const quizzes = result ? result.quizzes : (sportRails ?? []).flatMap(rail => rail.items);
@@ -39,9 +40,9 @@ export async function QuizListSection({
     return (
         <>
             <QuizzesContent
-                quizzes={quizzes}
+                quizzes={result ? result.quizzes.map(card) : []}
                 filtered={filtered}
-                sportRails={sportRails}
+                sportRails={sportRails?.map(rail => ({ ...rail, items: rail.items.map(card) }))}
             />
             {filtered && pagination && (
                 <nav aria-label="Quiz results pagination" className="flex flex-wrap items-center gap-4">
