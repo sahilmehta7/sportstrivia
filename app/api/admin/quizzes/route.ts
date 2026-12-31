@@ -1,3 +1,4 @@
+import { parseQuizSchedule } from "@/lib/validations/quiz-schedule";
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
@@ -148,15 +149,7 @@ export async function POST(request: NextRequest) {
     quizData.completionBonus = completionBonus;
   }
 
-    if (validatedData.startTime) {
-      quizData.startTime = new Date(validatedData.startTime);
-    }
-    if (validatedData.endTime) {
-      quizData.endTime = new Date(validatedData.endTime);
-    }
-    if (validatedData.answersRevealTime) {
-      quizData.answersRevealTime = new Date(validatedData.answersRevealTime);
-    }
+    Object.assign(quizData, parseQuizSchedule(validatedData));
 
     const finalRecurringType = validatedData.recurringType ?? RecurringType.NONE;
 

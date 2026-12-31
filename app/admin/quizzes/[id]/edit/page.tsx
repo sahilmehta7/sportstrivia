@@ -99,6 +99,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
     fetchSports();
   }, []);
 
+  const [savedTimes, setSavedTimes] = useState({ startTime: "", endTime: "", answersRevealTime: "" });
   const [formData, setFormData] = useState({
     title: "",
     slug: "",
@@ -170,6 +171,12 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
           return new Date(date).toISOString().slice(0, 16);
         };
 
+        const times = {
+          startTime: formatDateTime(quiz.startTime),
+          endTime: formatDateTime(quiz.endTime),
+          answersRevealTime: formatDateTime(quiz.answersRevealTime),
+        };
+        setSavedTimes(times);
         setFormData({
           title: quiz.title || "",
           slug: quiz.slug || "",
@@ -190,9 +197,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
           penaltyPercentage: quiz.penaltyPercentage?.toString() || "25",
           timeBonusEnabled: quiz.timeBonusEnabled || false,
           bonusPointsPerSecond: quiz.bonusPointsPerSecond?.toString() || "0",
-          startTime: formatDateTime(quiz.startTime),
-          endTime: formatDateTime(quiz.endTime),
-          answersRevealTime: formatDateTime(quiz.answersRevealTime),
+          ...times,
           recurringType: quiz.recurringType || "NONE",
           maxAttemptsPerUser: quiz.maxAttemptsPerUser?.toString() || "",
           attemptResetPeriod: quiz.attemptResetPeriod || "NEVER",
@@ -322,9 +327,9 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
         penaltyPercentage: parseInt(formData.penaltyPercentage),
         bonusPointsPerSecond: parseFloat(formData.bonusPointsPerSecond),
         seoKeywords: formData.seoKeywords ? formData.seoKeywords.split(",").map(k => k.trim()) : [],
-        startTime: formData.startTime || undefined,
-        endTime: formData.endTime || undefined,
-        answersRevealTime: formData.answersRevealTime || undefined,
+        startTime: formData.startTime === savedTimes.startTime ? undefined : formData.startTime || null,
+        endTime: formData.endTime === savedTimes.endTime ? undefined : formData.endTime || null,
+        answersRevealTime: formData.answersRevealTime === savedTimes.answersRevealTime ? undefined : formData.answersRevealTime || null,
         maxAttemptsPerUser: normalizedMaxAttempts,
         attemptResetPeriod:
           normalizedMaxAttempts && normalizedMaxAttempts > 0
@@ -344,6 +349,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
         throw new Error(result.error || "Failed to update quiz");
       }
 
+      setSavedTimes({ startTime: formData.startTime, endTime: formData.endTime, answersRevealTime: formData.answersRevealTime });
       toast({
         title: "Quiz updated!",
         description: `${formData.title} has been updated successfully.`,
@@ -1512,7 +1518,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-3">
                 <div className="space-y-2">
-                  <Label htmlFor="startTime">Start Time</Label>
+                  <Label htmlFor="startTime">Start Time (UTC)</Label>
                   <Input
                     id="startTime"
                     type="datetime-local"
@@ -1522,7 +1528,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="endTime">End Time</Label>
+                  <Label htmlFor="endTime">End Time (UTC)</Label>
                   <Input
                     id="endTime"
                     type="datetime-local"
@@ -1532,7 +1538,7 @@ export default function EditQuizPage({ params }: EditQuizPageProps) {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="answersRevealTime">Answers Reveal Time</Label>
+                  <Label htmlFor="answersRevealTime">Answers Reveal Time (UTC)</Label>
                   <Input
                     id="answersRevealTime"
                     type="datetime-local"
