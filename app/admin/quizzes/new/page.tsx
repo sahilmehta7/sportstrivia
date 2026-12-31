@@ -337,9 +337,9 @@ export default function NewQuizPage() {
                           <SelectContent>
                             <SelectItem value={QuizStatus.DRAFT}>Draft</SelectItem>
                             <SelectItem value={QuizStatus.REVIEW}>Review</SelectItem>
-                            <SelectItem value={QuizStatus.PUBLISHED}>Published</SelectItem>
                           </SelectContent>
                         </Select>
+                        <FormDescription>Set up questions after saving, then publish from the quiz editor.</FormDescription>
                         <FormMessage />
                       </FormItem>
                     )}

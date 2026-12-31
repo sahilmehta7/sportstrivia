@@ -1,3 +1,4 @@
+import { assertLiveQuizSource } from "@/lib/services/question-pool-writes.service";
 import { parseQuizSchedule } from "@/lib/validations/quiz-schedule";
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
@@ -272,6 +273,7 @@ export async function PUT(
           });
         }));
 
+        await assertLiveQuizSource(tx, id);
         return updatedQuiz;
       });
 
@@ -283,17 +285,14 @@ export async function PUT(
       return successResponse(finalQuiz);
     }
 
-    const quiz = await prisma.quiz.update({
-      where,
-      data: updateData,
-      include: {
-        _count: {
-          select: {
-            questionPool: true,
-            attempts: true,
-          },
-        },
-      },
+    const quiz = await prisma.$transaction(async tx => {
+      const updated = await tx.quiz.update({
+        where,
+        data: updateData,
+        include: { _count: { select: { questionPool: true, attempts: true } } },
+      });
+      if (updated.isPublished && updated.status === "PUBLISHED") await assertLiveQuizSource(tx, id);
+      return updated;
     });
 
     const isNowSitemapEligible = isSitemapEligible(quiz.isPublished, quiz.status);

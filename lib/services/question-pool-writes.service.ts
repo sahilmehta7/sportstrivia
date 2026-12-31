@@ -1,7 +1,26 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { NotFoundError } from "@/lib/errors";
+import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { syncTopicsFromQuestionPool } from "@/lib/services/quiz-topic-sync.service";
+
+// Call after locking or updating the parent, so concurrent removals serialize with publication.
+export async function assertLiveQuizSource(tx: Prisma.TransactionClient, quizId: string) {
+  const quiz = await tx.quiz.findUniqueOrThrow({
+    where: { id: quizId },
+    select: {
+      isPublished: true, status: true, playMode: true, questionSelectionMode: true,
+      _count: { select: { questionPool: true, topicConfigs: true } },
+    },
+  });
+  if (!quiz.isPublished || quiz.status !== "PUBLISHED") return;
+  if (quiz.playMode === "GRID_3X3") {
+    if (quiz._count.questionPool !== 9) throw new BadRequestError("A published grid needs nine cells.");
+  } else if (quiz.questionSelectionMode === "TOPIC_RANDOM") {
+    if (!quiz._count.topicConfigs) throw new BadRequestError("A published topic quiz needs a topic configuration.");
+  } else if (!quiz._count.questionPool) {
+    throw new BadRequestError("A published quiz needs at least one question. Add questions or save as a draft.");
+  }
+}
 
 /** All fixed-pool mutations synchronize derived configs and update the quiz revision. */
 export async function reconcileQuestionPool(tx: Prisma.TransactionClient, quizId: string) {
@@ -22,6 +41,7 @@ export function withQuestionPoolWrite<T>(
     const result = await write(tx);
     if (options.membershipChanged !== false) await reconcileQuestionPool(tx, quizId);
     else await tx.quiz.update({ where: { id: quizId }, data: { updatedAt: new Date() } });
+    await assertLiveQuizSource(tx, quizId);
     return result;
   }, { timeout: options.timeout ?? 20_000, maxWait: options.maxWait });
 }
