@@ -33,7 +33,7 @@ export async function checkQuizFacts(claims: Claim[], timeoutMs = 180_000) {
               type: "object", additionalProperties: false,
               required: ["questionId", "verdict", "note", "sources"],
               properties: {
-                questionId: { type: "string" }, verdict: { enum: ["supported", "contradicted", "unverified"] },
+                questionId: { type: "string" }, verdict: { type: "string", enum: ["supported", "contradicted", "unverified"] },
                 note: { type: "string" }, sources: { type: "array", items: { type: "string" } },
               },
             } } },
@@ -42,7 +42,7 @@ export async function checkQuizFacts(claims: Claim[], timeoutMs = 180_000) {
       }),
     });
     if (!response.ok) return { status: "manual_review", checks: [] };
-    const payload = z.object({ output: z.array(z.object({
+    const payload = z.object({ status: z.literal("completed"), output: z.array(z.object({
       type: z.string(),
       action: z.object({ sources: z.array(z.object({ url: z.string().optional() })).optional() }).optional(),
       content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),

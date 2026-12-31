@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { prisma } from "@/lib/db";
-import { isAutopilotPaused } from "@/lib/autopilot/batches";
+import { isAutopilotPaused, matchesQuizRevision, readQuizRevision } from "@/lib/autopilot/batches";
 import { instagramDestination, signedReel } from "@/lib/autopilot/publishing";
 import { approveAutopilotBatch, regenerateAutopilotPreview, revokeAutopilotApproval, setAutopilotPaused } from "./actions";
 
@@ -15,20 +15,14 @@ export default async function AutopilotPage() {
   ]);
   const target = instagramDestination();
   const entries = await Promise.all(batches.map(async batch => {
-    const [quiz, preview] = await Promise.all([
-      batch.quizId ? prisma.quiz.findUnique({
-        where: { id: batch.quizId },
-        select: { id: true, title: true, slug: true, questionPool: {
-          orderBy: { order: "asc" },
-          select: { question: { select: {
-            id: true, questionText: true, explanation: true,
-            answers: { orderBy: { displayOrder: "asc" }, select: { id: true, answerText: true, isCorrect: true } },
-          } } },
-        } },
-      }) : null,
-      batch.status === "REVIEW" && batch.previewKey ? signedReel(batch.previewKey, 600).catch(() => null) : null,
-    ]);
-    return { batch, quiz, preview };
+    const review = batch.status === "REVIEW" && batch.quizId
+      ? await readQuizRevision(prisma, batch.quizId) : null;
+    const current = Boolean(review && batch.contentHash && matchesQuizRevision(review, batch.contentHash));
+    const preview = current && batch.previewKey ? await signedReel(batch.previewKey, 600).catch(() => null) : null;
+    const quiz = review ?? (batch.quizId ? await prisma.quiz.findUnique({
+      where: { id: batch.quizId }, select: { id: true, title: true, slug: true },
+    }) : null);
+    return { batch, quiz, review, current, preview };
   }));
 
   return <main className="space-y-6 p-6">
@@ -41,8 +35,8 @@ export default async function AutopilotPage() {
     </form>
     <p>Pausing stops new work. Already scheduled posts can be managed in Metricool.</p>
     {!entries.length && <p>No quiz batches yet.</p>}
-    {entries.map(({ batch, quiz, preview }) => {
-      const evidence = batch.factCheck && typeof batch.factCheck === "object" && !Array.isArray(batch.factCheck)
+    {entries.map(({ batch, quiz, review, current, preview }) => {
+      const evidence = current && batch.factCheck && typeof batch.factCheck === "object" && !Array.isArray(batch.factCheck)
         && Array.isArray(batch.factCheck.checks) ? batch.factCheck.checks : [];
       return <section key={batch.id} className="space-y-3 rounded border p-4">
         <h2 className="font-semibold">{quiz?.title ?? "Quiz batch"} · {batch.status}</h2>
@@ -58,18 +52,20 @@ export default async function AutopilotPage() {
           <input type="hidden" name="batchId" value={batch.id} />
           <button className="rounded border px-3 py-2">Retry preparation</button>
         </form>}
-        {batch.status === "REVIEW" && quiz && <>
-          <Link className="underline" href={"/admin/quizzes/" + quiz.id + "/edit"}>Edit quiz</Link>
+        {review && <>
+          <Link className="underline" href={"/admin/quizzes/" + review.id + "/edit"}>Edit quiz</Link>
+          {!current && <p role="status">This draft has changed or has no current review. Regenerate the preview to check it again.</p>}
+          {current && !evidence.length && <p role="status">No automated review is available. Verify every answer manually.</p>}
           <details>
             <summary>Review questions and sources</summary>
             <ol className="list-decimal space-y-2 pl-5">
-              {quiz.questionPool.map(({ question }) => {
+              {review.questionPool.map(({ question }) => {
                 const check = evidence.find(entry => entry && typeof entry === "object" && !Array.isArray(entry) && entry.questionId === question.id);
                 const info = check && typeof check === "object" && !Array.isArray(check) ? check : null;
                 return <li key={question.id}>
                   <p>{question.questionText}</p>
                   <ul className="list-disc pl-5">
-                    {question.answers.map(answer => <li key={answer.id}>
+                    {[...question.answers].sort((a, b) => a.displayOrder - b.displayOrder).map(answer => <li key={answer.id}>
                       {answer.answerText}{answer.isCorrect ? " (correct)" : ""}
                     </li>)}
                   </ul>
