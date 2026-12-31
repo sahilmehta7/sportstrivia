@@ -14,8 +14,9 @@ export async function processBackupRestoreTask(input: {
   taskId: string;
   uploadSessionId: string;
   actorId: string;
+  attempt?: number;
 }): Promise<void> {
-  const startedTask = await markBackgroundTaskInProgress(input.taskId);
+  const startedTask = await markBackgroundTaskInProgress(input.taskId, input.attempt);
   if (!startedTask) {
     return;
   }

@@ -3,96 +3,66 @@
 import { requireAdmin } from "@/lib/auth-helpers";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { BackgroundTaskType } from "@prisma/client";
+import { isRetryableBackgroundTask } from "@/lib/admin/background-task-policy";
+import { ConflictError } from "@/lib/errors";
 import {
-    cancelBackgroundTask,
-    getAdminBackgroundTaskOrThrow,
-    restartBackgroundTask,
+  cancelBackgroundTask,
+  getOwnedBackgroundTaskOrThrow,
+  restartBackgroundTask,
 } from "@/lib/services/background-task.service";
 
-export async function retryTask(taskId: string) {
-    const admin = await requireAdmin();
-    const task = await getAdminBackgroundTaskOrThrow(taskId);
-    const restarted = await restartBackgroundTask(taskId);
+export async function retryTask(taskId: string, expectedAttempt: number) {
+  const admin = await requireAdmin();
+  const task = await getOwnedBackgroundTaskOrThrow(taskId, admin.id);
+  if (task.attempt !== expectedAttempt) {
+    throw new ConflictError("The task attempt changed. Refresh before retrying.");
+  }
+  if (!isRetryableBackgroundTask(task)) {
+    throw new ConflictError("Retry is not available for this task type or status.");
+  }
 
-    // Re-trigger/Retry Background Task directly
-    const finalTaskId = taskId; // Capture for closure
+  const input = task.input;
+  const uploadSessionId = input && typeof input === "object" && !Array.isArray(input) &&
+    typeof input.uploadSessionId === "string" ? input.uploadSessionId : null;
+  if (task.type === "BACKUP_RESTORE" && !uploadSessionId) {
+    throw new ConflictError("Cannot retry restore task: missing upload session ID.");
+  }
 
-    if (task.type === BackgroundTaskType.AI_QUIZ_GENERATION) {
-        after(async () => {
-            try {
-                const { processAIQuizTask } = await import("@/lib/services/ai-quiz-processor.service");
-                await processAIQuizTask(finalTaskId);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                console.error("[AI Task] after() callback failed", {
-                    taskId: finalTaskId,
-                    taskType: BackgroundTaskType.AI_QUIZ_GENERATION,
-                    attempt: (restarted as any).attempt ?? 1,
-                    message,
-                });
-            }
-        });
-    } else if (task.type === BackgroundTaskType.AI_TOPIC_QUESTION_GENERATION) {
-        after(async () => {
-            try {
-                const { processAIQuestionsTask } = await import("@/lib/services/ai-questions-processor.service");
-                await processAIQuestionsTask(finalTaskId);
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                console.error("[AI Task] after() callback failed", {
-                    taskId: finalTaskId,
-                    taskType: BackgroundTaskType.AI_TOPIC_QUESTION_GENERATION,
-                    attempt: (restarted as any).attempt ?? 1,
-                    message,
-                });
-            }
-        });
-    } else if (task.type === BackgroundTaskType.BACKUP_RESTORE) {
-        const input = (restarted.input ?? task.input ?? {}) as { uploadSessionId?: string };
-        if (!input.uploadSessionId) {
-            throw new Error("Cannot retry restore task: missing uploadSessionId in task input");
-        }
-
-        after(async () => {
-            try {
-                const { processBackupRestoreTask } = await import("@/lib/services/backup-restore-task-processor.service");
-                await processBackupRestoreTask({
-                    taskId: finalTaskId,
-                    uploadSessionId: input.uploadSessionId as string,
-                    actorId: admin.id,
-                });
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                console.error("[AI Task] after() callback failed", {
-                    taskId: finalTaskId,
-                    taskType: BackgroundTaskType.BACKUP_RESTORE,
-                    attempt: (restarted as any).attempt ?? 1,
-                    message,
-                });
-            }
-        });
-    } else {
-        throw new Error("Retry not implemented for this task type");
+  const restarted = await restartBackgroundTask(taskId, expectedAttempt);
+  after(async () => {
+    try {
+      if (task.type === "AI_QUIZ_GENERATION") {
+        const { processAIQuizTask } = await import("@/lib/services/ai-quiz-processor.service");
+        await processAIQuizTask(taskId, restarted.attempt);
+      } else if (task.type === "AI_TOPIC_QUESTION_GENERATION") {
+        const { processAIQuestionsTask } = await import("@/lib/services/ai-questions-processor.service");
+        await processAIQuestionsTask(taskId, restarted.attempt);
+      } else if (task.type === "BACKUP_RESTORE" && uploadSessionId) {
+        const { processBackupRestoreTask } = await import("@/lib/services/backup-restore-task-processor.service");
+        await processBackupRestoreTask({ taskId, uploadSessionId, actorId: admin.id, attempt: restarted.attempt });
+      }
+    } catch (error) {
+      console.error("[AI Task] Retry callback failed", {
+        taskId, taskType: task.type, attempt: restarted.attempt,
+        message: error instanceof Error ? error.message : String(error),
+      });
     }
+  });
 
-    revalidatePath("/admin/ai-tasks");
-    return {
-        taskId: finalTaskId,
-        attempt: (restarted as any).attempt ?? 1,
-        status: restarted.status,
-    };
+  revalidatePath("/admin/ai-tasks");
+  return { taskId, attempt: restarted.attempt, status: restarted.status };
 }
 
-export async function cancelTask(taskId: string) {
-    await requireAdmin();
-    const task = await getAdminBackgroundTaskOrThrow(taskId);
-    const cancelled = await cancelBackgroundTask(task.id, (task as any).attempt ?? 1);
-
-    revalidatePath("/admin/ai-tasks");
-    return {
-        taskId,
-        attempt: (task as any).attempt ?? 1,
-        status: cancelled?.status ?? task.status,
-    };
+export async function cancelTask(taskId: string, expectedAttempt: number) {
+  const admin = await requireAdmin();
+  const task = await getOwnedBackgroundTaskOrThrow(taskId, admin.id);
+  if (task.attempt !== expectedAttempt) {
+    throw new ConflictError("The task attempt changed. Refresh before cancelling.");
+  }
+  const cancelled = await cancelBackgroundTask(task.id, expectedAttempt);
+  if (!cancelled || cancelled.status !== "CANCELLED" || cancelled.attempt !== expectedAttempt) {
+    throw new ConflictError("The task changed and could not be cancelled. Refresh its status.");
+  }
+  revalidatePath("/admin/ai-tasks");
+  return { taskId, attempt: expectedAttempt, status: cancelled.status };
 }
