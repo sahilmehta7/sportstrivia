@@ -4,12 +4,9 @@ import { notFound } from "next/navigation";
 import { Prisma, Difficulty } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth-helpers";
-import { getTopicIdsWithDescendants } from "@/lib/services/topic.service";
 import {
   getPublicQuizList,
   getPublicQuizFilterOptions,
-  publicQuizCardSelect,
-  type PublicQuizListItem,
 } from "@/lib/services/public-quiz.service";
 import { buildTopicLeaderboard, type LeaderboardPeriod } from "@/lib/services/leaderboard.service";
 import { getCanonicalUrl } from "@/lib/next-seo-config";
@@ -26,8 +23,8 @@ import { ShowcaseQuizCard } from "@/components/quiz/ShowcaseQuizCard";
 import { QuizPagination } from "@/components/quizzes/quiz-pagination";
 import { StreakIndicator } from "@/components/shared/StreakIndicator";
 import { TopicDescription } from "@/components/topics/TopicDescription";
+import { TopicBreadcrumbs, getTopicBreadcrumbs } from "@/components/topics/TopicBreadcrumbs";
 
-import { ChevronRight, ShieldCheck } from "lucide-react";
 import { PageContainer } from "@/components/shared/PageContainer";
 import { getFAQSchema, getTopicGraphSchema, getBreadcrumbSchema, getItemListSchema } from "@/lib/schema-utils";
 import type { TopicSchemaTypeValue } from "@/lib/topic-schema-options";
@@ -87,41 +84,6 @@ const fetchPublishedSnapshot = async (topicId: string) =>
     where: { topicId, status: "PUBLISHED" },
     orderBy: [{ version: "desc" }],
   });
-
-async function fetchFeaturedQuizzesForTopic(topicIds: string[]): Promise<PublicQuizListItem[]> {
-  if (topicIds.length === 0) {
-    return [];
-  }
-
-  return prisma.quiz.findMany({
-    where: {
-      isPublished: true,
-      status: "PUBLISHED",
-      isFeatured: true,
-      OR: [
-        {
-          topicConfigs: {
-            some: {
-              topicId: { in: topicIds },
-            },
-          },
-        },
-        {
-          questionPool: {
-            some: {
-              question: {
-                topicId: { in: topicIds },
-              },
-            },
-          },
-        },
-      ],
-    },
-    orderBy: [{ createdAt: "desc" }],
-    select: publicQuizCardSelect,
-    take: 6,
-  });
-}
 
 function sanitizeTopicSnippet(raw: string | null | undefined, topicName: string): string {
   if (!raw) return `Explore quizzes focused on ${topicName}.`;
@@ -227,9 +189,6 @@ export default async function TopicDetailPage({
       })
     : null;
 
-  const topicIds = await getTopicIdsWithDescendants(topic.id);
-  const heroFeaturedQuizzesPromise = fetchFeaturedQuizzesForTopic(topicIds);
-
   const getParamValue = (value: string | string[] | undefined) =>
     Array.isArray(value) ? value[0] : value ?? undefined;
 
@@ -279,8 +238,8 @@ export default async function TopicDetailPage({
       }
     ),
     getPublicQuizFilterOptions(),
-    heroFeaturedQuizzesPromise,
-    getPublicQuizList({ topic: slug, sortBy: "rating", sortOrder: "desc", page: 1, limit: 10 }),
+    getPublicQuizList({ topic: slug, isFeatured: true, page: 1, limit: 6 }),
+    getPublicQuizList({ topic: slug, minRating: 4, sortBy: "rating", sortOrder: "desc", page: 1, limit: 10 }),
   ]);
   const topicCollections = await listPublishedCollectionsSafe(
     {
@@ -291,18 +250,13 @@ export default async function TopicDetailPage({
     "topics/[slug]/topic-collection-rail"
   );
 
-  const appliedFilters = {
-    ...listing.filters,
-    topic: slug,
-  } as {
-    sport?: string;
-    difficulty?: Difficulty;
-    tag?: string;
-    topic?: string;
-    sortBy?: "popularity" | "rating" | "createdAt";
-    sortOrder?: "asc" | "desc";
-    minRating?: number;
-  };
+  const appliedFilters = { ...listing.filters, topic: undefined };
+  const hasQuizFilters = Boolean(searchTerm || appliedFilters.sport || appliedFilters.difficulty || appliedFilters.tag || appliedFilters.minRating);
+  const emptyQuizMessage = listing.pagination.total > 0
+    ? "No quizzes on this page."
+    : hasQuizFilters
+      ? "No quizzes match these filters."
+      : `No published quizzes are available for ${topic.name} right now.`;
 
   async function buildTopicDatasets(topicId: string) {
     const periods: LeaderboardPeriod[] = ["daily", "all-time"];
@@ -330,15 +284,12 @@ export default async function TopicDetailPage({
   const publishedSnapshot = await fetchPublishedSnapshot(topic.id);
   const showAuthority = Boolean(topic.contentStatus === "PUBLISHED" && publishedSnapshot);
   const listingQuizIds = new Set(listing.quizzes.map((quiz) => quiz.id));
-  const dedupedHeroFeatured = heroFeaturedQuizzes.filter((quiz) => !listingQuizIds.has(quiz.id));
-  const dedupedTopRated = topRatedListing.quizzes.filter((quiz) => !listingQuizIds.has(quiz.id)).slice(0, 6);
+  const dedupedHeroFeatured = heroFeaturedQuizzes.quizzes.filter((quiz) => !listingQuizIds.has(quiz.id));
+  const additionalQuizIds = new Set([...listingQuizIds, ...dedupedHeroFeatured.map((quiz) => quiz.id)]);
+  const dedupedTopRated = topRatedListing.quizzes.filter((quiz) => !additionalQuizIds.has(quiz.id)).slice(0, 6);
 
   // Generate centralized structured data graph
-  const breadcrumbs = [
-    { name: "Home", url: "/" },
-    ...(topic.parent ? [{ name: topic.parent.name, url: `/topics/${topic.parent.slug}` }] : []),
-    { name: topic.name, url: `/topics/${topic.slug}` },
-  ];
+  const breadcrumbs = getTopicBreadcrumbs(topic);
 
   const topicGraphSchema = getTopicGraphSchema({
     topic: {
@@ -381,82 +332,25 @@ export default async function TopicDetailPage({
     <main className="min-h-screen pb-24">
       <PageContainer className="pt-6 md:pt-12">
         <div className="mt-4 space-y-8 md:mt-12 md:space-y-12">
-        <nav className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Link href="/" className="transition-colors hover:text-foreground">
-            Home
-          </Link>
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          {topic.parent ? (
-            <>
-              <Link
-                href={`/topics/${topic.parent.slug}`}
-                className="transition-colors hover:text-foreground"
-              >
-                {topic.parent.name}
-              </Link>
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </>
-          ) : null}
-          <span className="font-semibold text-foreground">{topic.name}</span>
-        </nav>
+        <TopicBreadcrumbs breadcrumbs={breadcrumbs} />
 
-        <section className="hidden space-y-6 md:block">
-          <div className="space-y-6 text-center lg:text-left">
-            <div className="inline-flex items-center gap-2 border border-foreground/10 px-4 py-1.5 bg-muted/30">
-              <ShieldCheck className="h-4 w-4 text-accent" />
-              <span className="text-[10px] font-bold uppercase tracking-[0.3em]">Topic Intelligence</span>
-            </div>
-            <h1 className="text-6xl font-bold tracking-tighter lg:text-8xl uppercase leading-[0.85] font-['Barlow_Condensed',sans-serif] text-foreground">
+        <header className="space-y-6">
+          <div className="max-w-3xl space-y-3">
+            <h1 className="font-[family-name:var(--font-barlow-condensed)] text-4xl font-bold leading-none tracking-tight text-foreground sm:text-5xl lg:text-6xl">
               {topic.name}
             </h1>
-            <TopicDescription 
-              description={topic.description || `Discover quizzes, stats, and storylines for ${topic.name}.`}
-              className="mx-auto lg:mx-0 text-xl text-muted-foreground font-semibold tracking-tight leading-tight"
+            <TopicDescription
+              description={topic.description || `Discover quizzes for ${topic.name}.`}
+              className="text-base leading-relaxed text-muted-foreground sm:text-lg"
             />
           </div>
-          <div className="flex flex-wrap gap-2">
-            <TopicFollowButton
-              topicId={topic.id}
-              topicName={topic.name}
-              schemaType={topic.schemaType as TopicSchemaTypeValue}
-              entityStatus={topic.entityStatus}
-              initialIsFollowing={Boolean(followRecord)}
-              isAuthenticated={Boolean(user)}
-              layout="desktop"
-            />
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href="#topic-quizzes"
-              className="inline-flex items-center rounded-none border border-border px-3 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground"
+              className="control-public inline-flex min-h-11 items-center bg-primary px-4 py-2 font-semibold text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              Browse all
+              Browse quizzes
             </Link>
-            <Link
-              href="#topic-key-facts"
-              className="inline-flex items-center rounded-none border border-border px-3 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground"
-            >
-              Key facts
-            </Link>
-            <Link
-              href="#topic-faq"
-              className="inline-flex items-center rounded-none border border-border px-3 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground"
-            >
-              FAQ
-            </Link>
-          </div>
-        </section>
-
-        <section className="space-y-6 md:hidden">
-          <div className="space-y-4">
-            <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-muted-foreground">Topic Intelligence</p>
-            <h1 className="text-5xl font-bold uppercase leading-[0.85] tracking-tighter font-['Barlow_Condensed',sans-serif] text-foreground">
-              {topic.name}
-            </h1>
-            <TopicDescription 
-              description={topic.description || `Discover quizzes, stats, and storylines for ${topic.name}.`}
-              className="text-base font-medium leading-relaxed tracking-tight text-muted-foreground"
-            />
-          </div>
-          <div className="space-y-3">
             <TopicFollowButton
               topicId={topic.id}
               topicName={topic.name}
@@ -464,30 +358,15 @@ export default async function TopicDetailPage({
               entityStatus={topic.entityStatus}
               initialIsFollowing={Boolean(followRecord)}
               isAuthenticated={Boolean(user)}
-              layout="mobile"
             />
-            <div className="flex overflow-x-auto no-scrollbar snap-x snap-mandatory gap-3 pb-2 pt-1 -mx-4 px-4">
-              <Link
-                href="#topic-quizzes"
-                className="shrink-0 snap-start inline-flex min-h-[44px] items-center justify-center rounded-none border border-border px-5 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground bg-background/50 backdrop-blur-sm transition-transform active:scale-[0.98]"
-              >
-                Browse all
-              </Link>
-              <Link
-                href="#topic-key-facts"
-                className="shrink-0 snap-start inline-flex min-h-[44px] items-center justify-center rounded-none border border-border px-5 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground bg-background/50 backdrop-blur-sm transition-transform active:scale-[0.98]"
-              >
-                Key facts
-              </Link>
-              <Link
-                href="#topic-faq"
-                className="shrink-0 snap-start inline-flex min-h-[44px] items-center justify-center rounded-none border border-border px-5 py-2 text-xs font-bold uppercase tracking-[0.2em] text-foreground bg-background/50 backdrop-blur-sm transition-transform active:scale-[0.98]"
-              >
-                FAQ
-              </Link>
-            </div>
+            {showAuthority && publishedSnapshot?.keyFactsMd.split("\n").some((line) => /^-\s+\S/.test(line.trim())) && (
+              <Link href="#topic-key-facts" className="inline-flex min-h-11 items-center px-3 font-semibold underline underline-offset-4">Key facts</Link>
+            )}
+            {faqItems.length > 0 && (
+              <Link href="#topic-faq" className="inline-flex min-h-11 items-center px-3 font-semibold underline underline-offset-4">FAQ</Link>
+            )}
           </div>
-        </section>
+        </header>
 
         {topicCollections.collections.length > 0 ? (
           <CollectionRail
@@ -501,6 +380,7 @@ export default async function TopicDetailPage({
           <ModernFilterBar
             filters={appliedFilters}
             {...filterOptions}
+            topics={[]}
             total={listing.pagination.total}
           />
 
@@ -533,7 +413,14 @@ export default async function TopicDetailPage({
             ) : (
               <Card>
                 <CardContent className="py-10 text-center text-muted-foreground">
-                  No published quizzes include {topic.name} yet. Check back soon for new challenges.
+                  {emptyQuizMessage}
+                  <div className="mt-3">
+                    {hasQuizFilters || listing.pagination.total > 0 ? (
+                      <Link href={`/topics/${topic.slug}#topic-quizzes`} className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">Reset quiz filters</Link>
+                    ) : (
+                      <Link href="/quizzes" className="inline-flex min-h-11 items-center font-semibold text-foreground underline underline-offset-4">Browse all quizzes</Link>
+                    )}
+                  </div>
                 </CardContent>
               </Card>
             )}
@@ -559,7 +446,7 @@ export default async function TopicDetailPage({
                 {dedupedTopRated.length > 0 && (
                   <FeaturedTradingCardsCarousel
                     title="Top rated by fans"
-                    subtitle="Quizzes the community keeps replaying"
+                    subtitle="Quizzes with high fan ratings"
                     quizzes={dedupedTopRated}
                     embedded
                   />
