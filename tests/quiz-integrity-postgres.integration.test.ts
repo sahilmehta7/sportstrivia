@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { listUserInProgressCollections, startOrResumeCollection } from "@/lib/services/collection.service";
+import { PUT as editQuestion } from "@/app/api/admin/questions/[id]/route";
 import { PUT as editQuiz } from "@/app/api/admin/quizzes/[id]/route";
 import type { NextRequest } from "next/server";
 import { recoverEffects } from "@/lib/services/completion-recovery.service";
@@ -141,6 +142,66 @@ suite("quiz persistence integrity", () => {
     expect(results.map(result => result.status).sort()).toEqual([200, 400]);
     const saved = await prisma.quiz.findUniqueOrThrow({ where: { id: quiz.id }, include: { questionPool: true } });
     expect(saved.questionPool).toHaveLength(saved.isPublished ? 1 : 0);
+  });
+
+  test("publication rejects a legacy multiple-choice question with one option", async () => {
+    const malformed = await prisma.answer.findUniqueOrThrow({ where: { id: foreignAnswerId } });
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Legacy", slug: "legacy-invalid-choice", status: "DRAFT", isPublished: false,
+      questionPool: { create: { questionId: malformed.questionId } },
+    } });
+    const publish = () => editQuiz(request({ status: "PUBLISHED", isPublished: true }), params(quiz.id));
+    expect((await publish()).status).toBe(400);
+    expect((await prisma.quiz.findUniqueOrThrow({ where: { id: quiz.id } })).isPublished).toBe(false);
+  });
+
+  test("a published grid requires an answer per cell and permits aliases", async () => {
+    const grid = await prisma.quiz.create({ data: {
+      title: "Grid answers", slug: "grid-answer-check", playMode: "GRID_3X3",
+    } });
+    const save = (value: string) => editQuiz(request({
+      status: "PUBLISHED", isPublished: true, playMode: "GRID_3X3",
+      playConfig: { rows: ["A", "B", "C"], cols: ["D", "E", "F"],
+        cells: [[value, "B", "C"], ["D", "E", "F"], ["G", "H", "I"]] },
+    }), params(grid.id));
+    expect((await save(" ")).status).toBe(400);
+    expect(await prisma.quizQuestionPool.count({ where: { quizId: grid.id } })).toBe(0);
+    expect((await save("United\nManchester United")).status).toBe(200);
+    expect(await prisma.quizQuestionPool.count({ where: { quizId: grid.id } })).toBe(9);
+  });
+
+  test("admin edits preserve answer IDs and reject invalid or foreign choices atomically", async () => {
+    const item = await prisma.question.create({ data: {
+      topicId, questionText: "Which club?", answers: { create: [
+        { answerText: "Arsenal", isCorrect: true }, { answerText: "City", isCorrect: false },
+      ] },
+    }, include: { answers: { orderBy: { answerText: "asc" } } } });
+    const [a, b] = item.answers.map(({ id, answerText, isCorrect }) => ({ id, answerText, isCorrect }));
+    const edit = (answers: unknown[]) => editQuestion(request({ questionText: "Which team?", answers }), params(item.id));
+    for (const invalid of [[], [a], [a, { ...b, isCorrect: true }], [{ ...a, isCorrect: false }, b],
+      [a, { ...b, answerText: "  ＡＲＳＥＮＡＬ " }], [a, { ...b, answerText: " " }],
+      [a, { ...b, id: a.id }], [a, { ...b, id: foreignAnswerId }]]) {
+      expect((await edit(invalid)).status).toBe(400);
+    }
+    expect((await prisma.question.findUniqueOrThrow({ where: { id: item.id } })).questionText).toBe("Which club?");
+    const result = await edit([{ ...b, answerText: "Manchester City" }, a, { answerText: "Everton", isCorrect: false }]);
+    expect(result.status).toBe(200);
+    const saved = await prisma.answer.findMany({ where: { questionId: item.id } });
+    expect(saved).toHaveLength(3);
+    expect(saved).toEqual(expect.arrayContaining([expect.objectContaining(a),
+      expect.objectContaining({ ...b, answerText: "Manchester City" })]));
+
+    const run = await prisma.quizAttempt.create({ data: {
+      quizId, userId, selectedQuestionIds: [item.id], totalQuestions: 1,
+    } });
+    const recorded = await prisma.userAnswer.create({ data: {
+      attemptId: run.id, questionId: item.id, answerId: a.id, isCorrect: true,
+    } });
+    expect((await edit([{ ...b, isCorrect: true }, { answerText: "Spurs", isCorrect: false }])).status).toBe(409);
+    expect(await prisma.answer.count({ where: { questionId: item.id } })).toBe(3);
+    expect(await prisma.userAnswer.findUnique({ where: { id: recorded.id } })).toMatchObject({ answerId: a.id });
+    expect((await edit([a, b])).status).toBe(200);
+    expect(await prisma.answer.count({ where: { questionId: item.id } })).toBe(2);
   });
 
   test("admin schedule edits validate retained dates and clear only explicit nulls", async () => {

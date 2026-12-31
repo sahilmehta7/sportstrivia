@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { questionUpdateSchema } from "@/lib/validations/question.schema";
-import { handleError, successResponse, NotFoundError } from "@/lib/errors";
+import { handleError, successResponse, BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 
 // GET /api/admin/questions/[id] - Get single question
 export async function GET(
@@ -56,18 +56,11 @@ export async function PUT(
     const body = await request.json();
     const validatedData = questionUpdateSchema.parse(body);
 
-    // Check if question exists
-    const existingQuestion = await prisma.question.findUnique({
-      where: { id },
-      include: { answers: true },
-    });
-
-    if (!existingQuestion) {
-      throw new NotFoundError("Question not found");
-    }
-
-    // Update question and answers in a transaction
     const question = await prisma.$transaction(async (tx) => {
+      // Serialize edits before comparing the submitted IDs with the current choices.
+      const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Question" WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) throw new NotFoundError("Question not found");
+
       // Update question
       await tx.question.update({
         where: { id },
@@ -90,23 +83,28 @@ export async function PUT(
 
       // Update answers if provided
       if (validatedData.answers) {
-        // Delete existing answers
-        await tx.answer.deleteMany({
-          where: { questionId: id },
-        });
-
-        // Create new answers
-        await tx.answer.createMany({
-          data: validatedData.answers.map((answer) => ({
-            questionId: id,
-            answerText: answer.answerText || "",
-            answerImageUrl: answer.answerImageUrl,
-            answerVideoUrl: answer.answerVideoUrl,
-            answerAudioUrl: answer.answerAudioUrl,
-            isCorrect: answer.isCorrect || false,
-            displayOrder: answer.displayOrder || 0,
-          })),
-        });
+        const current = await tx.answer.findMany({ where: { questionId: id }, select: { id: true } });
+        const removed = new Set(current.map(answer => answer.id));
+        for (const answer of validatedData.answers) {
+          if (answer.id && !removed.delete(answer.id)) {
+            throw new BadRequestError("An answer no longer belongs to this question. Reload and try again.");
+          }
+        }
+        if (removed.size) {
+          const deleted = await tx.answer.deleteMany({
+            where: { questionId: id, id: { in: [...removed] }, userAnswers: { none: {} } },
+          });
+          if (deleted.count !== removed.size) {
+            throw new ConflictError("A player has used this answer. Keep it or create a new question.");
+          }
+        }
+        for (const { id: answerId, ...data } of validatedData.answers) {
+          if (answerId) {
+            await tx.answer.update({ where: { id: answerId, questionId: id }, data });
+          } else {
+            await tx.answer.create({ data: { ...data, questionId: id } });
+          }
+        }
       }
 
       // Return updated question with answers
