@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/db";
+import { withQuestionPoolWrite } from "@/lib/services/question-pool-writes.service";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { handleError, successResponse, NotFoundError } from "@/lib/errors";
 import { z } from "zod";
@@ -18,18 +18,21 @@ export async function DELETE(
     await requireAdmin();
     const { id, poolId } = await params;
 
-    // Verify pool entry exists and belongs to this quiz
-    const poolEntry = await prisma.quizQuestionPool.findUnique({
-      where: { id: poolId },
-    });
+    await withQuestionPoolWrite(id, async tx => {
+      // Verify pool entry exists and belongs to this quiz
+      const poolEntry = await tx.quizQuestionPool.findUnique({
+        where: { id: poolId },
+      });
 
-    if (!poolEntry || poolEntry.quizId !== id) {
-      throw new NotFoundError("Question not found in this quiz");
-    }
+      if (!poolEntry || poolEntry.quizId !== id) {
+        throw new NotFoundError("Question not found in this quiz");
+      }
 
-    // Delete the pool entry
-    await prisma.quizQuestionPool.delete({
-      where: { id: poolId },
+      // Delete the pool entry
+      await tx.quizQuestionPool.delete({
+        where: { id: poolId },
+      });
+
     });
 
     return successResponse({
@@ -51,32 +54,35 @@ export async function PATCH(
     const body = await request.json();
     const { points, order } = updatePoolQuestionSchema.parse(body);
 
-    // Verify pool entry exists and belongs to this quiz
-    const poolEntry = await prisma.quizQuestionPool.findUnique({
-      where: { id: poolId },
-    });
+    const updated = await withQuestionPoolWrite(id, async tx => {
+      // Verify pool entry exists and belongs to this quiz
+      const poolEntry = await tx.quizQuestionPool.findUnique({
+        where: { id: poolId },
+      });
 
-    if (!poolEntry || poolEntry.quizId !== id) {
-      throw new NotFoundError("Question not found in this quiz");
-    }
+      if (!poolEntry || poolEntry.quizId !== id) {
+        throw new NotFoundError("Question not found in this quiz");
+      }
 
-    // Update the pool entry
-    const updated = await prisma.quizQuestionPool.update({
-      where: { id: poolId },
-      data: {
-        ...(points !== undefined && { points }),
-        ...(order !== undefined && { order }),
-      },
-      include: {
-        question: {
-          select: {
-            id: true,
-            questionText: true,
-            difficulty: true,
+      // Update the pool entry
+      return tx.quizQuestionPool.update({
+        where: { id: poolId },
+        data: {
+          ...(points !== undefined && { points }),
+          ...(order !== undefined && { order }),
+        },
+        include: {
+          question: {
+            select: {
+              id: true,
+              questionText: true,
+              difficulty: true,
+            },
           },
         },
-      },
-    });
+      });
+
+    }, { membershipChanged: false });
 
     return successResponse({
       poolQuestion: updated,

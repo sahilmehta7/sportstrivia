@@ -1,0 +1,188 @@
+/** @jest-environment node */
+import type { NextRequest } from "next/server";
+import { prisma } from "@/lib/db";
+import { quizAvailability } from "@/lib/quiz-availability";
+import { buildPublicQuizWhereClause } from "@/lib/dto/quiz-filters.dto";
+import { requireAdmin, requireAuth } from "@/lib/auth-helpers";
+import { PUT } from "@/app/api/attempts/[id]/answer/route";
+import { POST as submitText } from "@/app/api/attempts/[id]/answers/text/route";
+import { PATCH as complete } from "@/app/api/attempts/[id]/route";
+import { DELETE as removePool } from "@/app/api/admin/quizzes/[id]/questions/[poolId]/route";
+import { POST as importPool } from "@/app/api/admin/quizzes/[id]/import/route";
+import { POST as addPool } from "@/app/api/admin/quizzes/[id]/questions/route";
+
+jest.mock("@/lib/auth-helpers", () => ({ requireAuth: jest.fn(), requireAdmin: jest.fn() }));
+// Next's after() requires a request lifecycle. Keep it out of the database contract test.
+jest.mock("next/server", () => ({ ...jest.requireActual("next/server"), after: jest.fn() }));
+
+const enabled = process.env.RUN_QUIZ_INTEGRITY_POSTGRES_TEST === "1";
+const suite = enabled ? describe : describe.skip;
+function request(body: unknown) { return { json: async () => body } as NextRequest; }
+const params = (id: string) => ({ params: Promise.resolve({ id }) });
+
+suite("quiz persistence integrity", () => {
+  let userId: string, quizId: string, gridId: string, questionId: string, answerId: string, foreignAnswerId: string, poolId: string, topicId: string;
+  beforeAll(async () => {
+    const url = new URL(process.env.DATABASE_URL!);
+    if (!["localhost", "127.0.0.1"].includes(url.hostname) ||
+        !["/sportstrivia_integrity", "/postgres"].includes(url.pathname)) {
+      throw new Error("Use only a disposable local integration database");
+    }
+    if (url.pathname === "/postgres") {
+      const marker = await prisma.$queryRaw<Array<{name: string}>>`SELECT name FROM "DiscoveryFixtureMarker"`;
+      if (marker[0]?.name !== "sportstrivia-discovery-fixture") throw new Error("Missing fixture marker");
+    }
+    userId = (await prisma.user.create({ data: { email: "integrity-fixture@example.test", role: "ADMIN" } })).id;
+    jest.mocked(requireAuth).mockResolvedValue({ id: userId } as Awaited<ReturnType<typeof requireAuth>>);
+    jest.mocked(requireAdmin).mockResolvedValue({ id: userId } as Awaited<ReturnType<typeof requireAdmin>>);
+    topicId = (await prisma.topic.create({ data: { name: "Integrity", slug: "integrity-fixture" } })).id;
+    const question = await prisma.question.create({ data: { topicId, questionText: "Name the team", answers: { create: [{ answerText: "Arsenal", isCorrect: true }, { answerText: "Chelsea", isCorrect: false }] } }, include: { answers: true } });
+    questionId = question.id;
+    answerId = question.answers.find(a => a.isCorrect)!.id;
+    foreignAnswerId = (await prisma.question.create({ data: { topicId, questionText: "Other question", answers: { create: { answerText: "Other", isCorrect: true } } }, include: { answers: true } })).answers[0].id;
+    quizId = (await prisma.quiz.create({ data: { title: "Integrity standard", slug: "integrity-standard" } })).id;
+    gridId = (await prisma.quiz.create({ data: { title: "Integrity grid", slug: "integrity-grid", playMode: "GRID_3X3" } })).id;
+    poolId = (await prisma.quizQuestionPool.create({ data: { quizId, questionId } })).id;
+    await prisma.quizTopicConfig.create({ data: { quizId, topicId, difficulty: "MEDIUM", questionCount: 1 } });
+  }, 30_000);
+  afterAll(async () => { await prisma.$disconnect(); });
+  async function attempt(quiz = quizId) {
+    return prisma.quizAttempt.create({ data: { userId, quizId: quiz, selectedQuestionIds: [questionId], totalQuestions: 1 } });
+  }
+
+  test("coming-soon discovery excludes an already-ended quiz", async () => {
+    const now = new Date("2026-12-31T10:00:00Z");
+    const make = (slug: string, startTime: Date | null, endTime: Date | null) => prisma.quiz.create({
+      data: { title: slug, slug, isPublished: true, status: "PUBLISHED", startTime, endTime },
+    });
+    const future = await make("integrity-future", new Date("2027-01-01T10:00:00Z"), null);
+    const contradictory = await make("integrity-ended", new Date("2027-01-01T10:00:00Z"), new Date("2026-12-30T10:00:00Z"));
+    const boundary = await make("integrity-boundary", now, now);
+    const ids = [future.id, contradictory.id, boundary.id];
+    const query = async (comingSoon: boolean) => (await prisma.quiz.findMany({
+      where: { AND: [buildPublicQuizWhereClause({ comingSoon }, now), { id: { in: ids } }] },
+      select: { id: true },
+    })).map(q => q.id);
+    expect(quizAvailability(future, now)).toBe("upcoming");
+    expect(quizAvailability(contradictory, now)).toBe("expired");
+    expect(quizAvailability(boundary, now)).toBe("playable");
+    expect(quizAvailability({ ...boundary, isPublished: false }, now)).toBe("unpublished");
+    expect(await query(true)).toEqual([future.id]);
+    expect(await query(false)).toEqual([boundary.id]);
+  });
+  test("rejects an answer belonging to a different question", async () => {
+    const run = await attempt();
+    const response = await PUT(request({ questionId, answerId: foreignAnswerId, timeSpent: 5 }), params(run.id));
+    expect(response.status).toBe(400);
+    expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(0);
+  });
+  const native = process.env.QUIZ_INTEGRITY_NATIVE_POSTGRES === "1" ? test : test.skip;
+  native("rolls back rarity counts when grid answer insertion fails", async () => {
+    const run = await attempt(gridId);
+    // Inject failure at the real database write, not in the application.
+    await prisma.$executeRaw`ALTER TABLE "UserAnswer" ADD CONSTRAINT integrity_reject_time CHECK ("timeSpent" <> 123)`;
+    try {
+      const before = await prisma.questionAnswerStat.aggregate({ where: {questionId}, _sum: {correctCount: true} });
+      const response = await submitText(request({ questionId, textAnswer: "Arsenal", timeSpent: 123 }), params(run.id));
+      expect(response.status).toBe(500);
+      expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(0);
+      expect(await prisma.questionAnswerStat.aggregate({ where: {questionId}, _sum: {correctCount: true} })).toEqual(before);
+    } finally {
+      await prisma.$executeRaw`ALTER TABLE "UserAnswer" DROP CONSTRAINT integrity_reject_time`;
+    }
+  });
+  test("counts batched answers once and never counts a retry", async () => {
+    const run = await attempt();
+    const before = await prisma.question.findUniqueOrThrow({ where: { id: questionId } });
+    const payload = request({ answers: [{ questionId, answerId, timeSpent: 5 }, { questionId, answerId, timeSpent: 5 }] });
+    expect((await complete(payload, params(run.id))).status).toBe(200);
+    expect((await complete(payload, params(run.id))).status).toBe(200);
+    const after = await prisma.question.findUniqueOrThrow({ where: { id: questionId } });
+    expect(after.timesAnswered - before.timesAnswered).toBe(1);
+    expect(after.timesCorrect - before.timesCorrect).toBe(1);
+    expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(1);
+  });
+  native("serializes duplicate grid submissions across connections", async () => {
+    const run = await attempt(gridId);
+    const before = await prisma.questionAnswerStat.aggregate({ where: { questionId }, _sum: { correctCount: true } });
+    const responses = await Promise.all([1, 2].map(() => submitText(
+      request({ questionId, textAnswer: "Arsenal", timeSpent: 6 }), params(run.id))));
+    expect(responses.map(r => r.status)).toEqual([200, 200]);
+    const outcomes = await Promise.all(responses.map(r => r.json()));
+    expect(outcomes.filter(r => r.data.alreadySubmitted)).toHaveLength(1);
+    expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(1);
+    const after = await prisma.questionAnswerStat.aggregate({ where: { questionId }, _sum: { correctCount: true } });
+    expect((after._sum.correctCount ?? 0) - (before._sum.correctCount ?? 0)).toBe(1);
+  });
+  native("serializes a completion racing an individual answer", async () => {
+    const run = await attempt();
+    const payload = { questionId, answerId, timeSpent: 8 };
+    const before = await prisma.question.findUniqueOrThrow({ where: { id: questionId } });
+    const [submission, completion] = await Promise.all([
+      PUT(request(payload), params(run.id)),
+      complete(request({ answers: [payload] }), params(run.id)),
+    ]);
+    expect([200, 400]).toContain(submission.status);
+    expect(completion.status).toBe(200);
+    const stored = await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id }, include: { userAnswers: true } });
+    expect(stored.score).toBe(100);
+    expect(stored.userAnswers).toHaveLength(1);
+    const after = await prisma.question.findUniqueOrThrow({ where: { id: questionId } });
+    expect(after.timesAnswered - before.timesAnswered).toBe(1);
+  });
+  test("grid finish preserves persisted cell rarity points", async () => {
+    const run = await attempt(gridId);
+    const response = await submitText(request({ questionId, textAnswer: "Arsenal", timeSpent: 7 }), params(run.id));
+    expect(response.status).toBe(200);
+    const { data } = await response.json();
+    const replay = await submitText(request({ questionId, textAnswer: "Chelsea", timeSpent: 5 }), params(run.id));
+    expect((await replay.json()).data).toMatchObject({ alreadySubmitted: true, totalPoints: data.totalPoints });
+    expect((await complete(request({}), params(run.id))).status).toBe(200);
+    const finished = await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id } });
+    expect(finished.totalPoints).toBe(data.totalPoints);
+  });
+  test("imports after the highest existing order and maintains topic configuration", async () => {
+    const target = await prisma.quiz.create({ data: { title: "Import fixture", slug: "integrity-import" } });
+    await prisma.quizQuestionPool.create({ data: { quizId: target.id, questionId, order: 12 } });
+    const response = await importPool(request({
+      questions: [{ text: "Who plays at Anfield?", difficulty: "MEDIUM", topic: "Integrity",
+        answers: [{ text: "Liverpool", isCorrect: true }, { text: "Everton", isCorrect: false }] }],
+    }), params(target.id));
+    expect(response.status).toBe(201);
+    expect((await prisma.quizQuestionPool.findMany({ where: { quizId: target.id }, orderBy: { order: "asc" } })).map(p => p.order))
+      .toEqual([12, 13]);
+    expect(await prisma.quizTopicConfig.findFirst({ where: { quizId: target.id, topicId } })).toMatchObject({ questionCount: 2 });
+  });
+  native("rolls back imported questions if synchronization fails", async () => {
+    const target = await prisma.quiz.create({ data: { title: "Import rollback fixture", slug: "integrity-import-rollback" } });
+    const before = await prisma.question.count({ where: { topicId } });
+    await prisma.$executeRaw`ALTER TABLE "QuizTopicConfig" ADD CONSTRAINT integrity_reject_import CHECK ("questionCount" <> 1) NOT VALID`;
+    try {
+      const response = await importPool(request({
+        questions: [{ text: "Name the club", difficulty: "MEDIUM", topic: "Integrity",
+          answers: [{ text: "Liverpool", isCorrect: true }, { text: "Everton", isCorrect: false }] }],
+      }), params(target.id));
+      expect(response.status).toBe(500);
+      expect(await prisma.quizQuestionPool.count({ where: { quizId: target.id } })).toBe(0);
+      expect(await prisma.question.count({ where: { topicId } })).toBe(before);
+    } finally {
+      await prisma.$executeRaw`ALTER TABLE "QuizTopicConfig" DROP CONSTRAINT integrity_reject_import`;
+    }
+  });
+  test("pool deletion updates derived topic counts including the last question", async () => {
+    const response = await removePool(request({}), { params: Promise.resolve({ id: quizId, poolId }) });
+    expect(response.status).toBe(200);
+    expect(await prisma.quizTopicConfig.count({ where: { quizId } })).toBe(0);
+  });
+  native("pool addition rolls back if topic synchronization fails", async () => {
+    const empty = await prisma.quiz.create({ data: { title: "Rollback fixture", slug: "integrity-rollback" } });
+    await prisma.$executeRaw`ALTER TABLE "QuizTopicConfig" ADD CONSTRAINT integrity_reject_count CHECK ("questionCount" <> 1) NOT VALID`;
+    try {
+      const response = await addPool(request({ questionId, points: 1 }), params(empty.id));
+      expect(response.status).toBe(500);
+      expect(await prisma.quizQuestionPool.count({ where: { quizId: empty.id, questionId } })).toBe(0);
+    } finally {
+      await prisma.$executeRaw`ALTER TABLE "QuizTopicConfig" DROP CONSTRAINT integrity_reject_count`;
+    }
+  });
+});

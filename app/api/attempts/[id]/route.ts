@@ -12,6 +12,7 @@ import { recomputeUserProgress } from "@/lib/services/gamification.service";
 import { createNotification } from "@/lib/services/notification.service";
 import { touchCollectionProgressOnQuizCompletion } from "@/lib/services/collection.service";
 import { z } from "zod";
+import { classifyChoice, countPersistedAnswer, withAttemptWrite } from "@/lib/services/attempt-writes.service";
 import { normalizeAnswer } from "@/lib/grid/fuzzy-match";
 
 const quizSelection = {
@@ -284,266 +285,227 @@ export async function PATCH(
         const body = await request.json().catch(() => ({}));
         const { answers: batchedAnswers } = completeAttemptSchema.parse(body);
 
-        // Get attempt with answers
-        const attempt = await prisma.quizAttempt.findUnique({
-            where: { id },
-            include: {
-                quiz: { select: quizSelection },
-                userAnswers: userAnswerSelection,
-            },
-        });
-
-        if (!attempt) {
-            throw new NotFoundError("Quiz attempt not found");
-        }
-
-        // Verify ownership
-        if (attempt.userId !== user.id) {
-            throw new ForbiddenError("You do not have permission to complete this quiz attempt");
-        }
-
-        // Check if already completed
-        if (attempt.completedAt) {
-            return successResponse({
-                awardedBadges: [],
-                progression: null,
-                completionBonusAwarded: null,
-                bonusStatus: "APPLIED" as const,
-                attempt: {
-                    id: attempt.id,
-                    quizId: attempt.quizId,
-                    quizSlug: attempt.quiz.slug,
-                    score: attempt.score,
-                    passed: attempt.passed
-                }
-            });
-        }
-
-        // For grid quizzes, skip batch answer creation — answers are submitted per-cell via /answers/text
-        const isGridCompletion = attempt.quiz.playMode === "GRID_3X3";
-
-        if (!isGridCompletion && batchedAnswers && Array.isArray(batchedAnswers) && batchedAnswers.length > 0) {
-            const validQuestions = attempt.selectedQuestionIds;
-            const uniqueBatchedAnswers = new Map<string, {
-                questionId: string;
-                answerId: string | null;
-                timeSpent: number;
-            }>();
-
-            for (const answer of batchedAnswers) {
-                if (!validQuestions.includes(answer.questionId)) continue;
-                if (!uniqueBatchedAnswers.has(answer.questionId)) {
-                    uniqueBatchedAnswers.set(answer.questionId, answer);
-                }
-            }
-
-            const questionIds = Array.from(uniqueBatchedAnswers.keys());
-
-            const questions = await prisma.question.findMany({
-                where: { id: { in: questionIds } },
-                include: { answers: true },
-            });
-
-            const questionMap = new Map(questions.map(q => [q.id, q]));
-
-            const alreadyAnswered = new Set(attempt.userAnswers.map((ua) => ua.questionId));
-            const answersToCreate = Array.from(uniqueBatchedAnswers.values())
-                .map(answer => {
-                    const question = questionMap.get(answer.questionId);
-                    if (!question || alreadyAnswered.has(answer.questionId)) return null;
-
-                    const correctAnswer = question.answers.find(a => a.isCorrect);
-                    const isCorrect = answer.answerId === correctAnswer?.id;
-                    const wasSkipped = answer.answerId === null;
-
-                    return {
-                        attemptId: id,
-                        questionId: answer.questionId,
-                        answerId: answer.answerId,
-                        isCorrect,
-                        wasSkipped,
-                        timeSpent: answer.timeSpent,
-                    };
-                })
-                .filter((data): data is NonNullable<typeof data> => data !== null);
-
-            if (answersToCreate.length > 0) {
-                await prisma.userAnswer.createMany({
-                    data: answersToCreate,
-                    skipDuplicates: true,
-                });
-            }
-        }
-
-        // Refresh attempt data with newly inserted answers
-        const updatedAttempt = await prisma.quizAttempt.findUnique({
-            where: { id },
-            include: {
-                quiz: { select: quizSelection },
-                userAnswers: userAnswerSelection,
-            },
-        });
-
-        if (!updatedAttempt) throw new Error("Failed to reload attempt");
-
-        const orderedAnswersByCreatedAt = [...updatedAttempt.userAnswers].sort(
-            (a, b) => a.createdAt.getTime() - b.createdAt.getTime()
-        );
-        const uniqueAnswersByQuestion = new Map<string, (typeof orderedAnswersByCreatedAt)[number]>();
-        for (const answer of orderedAnswersByCreatedAt) {
-            if (!uniqueAnswersByQuestion.has(answer.questionId)) {
-                uniqueAnswersByQuestion.set(answer.questionId, answer);
-            }
-        }
-        const orderedAnswers = Array.from(uniqueAnswersByQuestion.values());
-
-        // Precompute quiz scale based on quiz completionBonus and selected questions' configuration
-        const questionConfigs = orderedAnswers.map((ua) => ({
-            difficulty: ua.question.difficulty,
-            timeLimitSeconds: ua.question.timeLimit ?? updatedAttempt.quiz.timePerQuestion ?? 60,
-        }));
-        const quizScale = computeQuizScale({
-            completionBonus: updatedAttempt.quiz.completionBonus ?? 0,
-            questions: questionConfigs,
-        });
-
-        let totalPoints = 0;
-        let totalTimeSpent = 0;
-        let correctAnswers = 0;
-        // Streak is not part of the new scoring; keep for backward-compatible fields
-        let currentStreak = 0;
-        let longestStreak = 0;
-
-        const answerScoreData: {
-            id: string;
-            basePoints: number;
-            timeBonus: number;
-            streakBonus: number;
-            totalPoints: number;
-        }[] = [];
-
-        for (let index = 0; index < orderedAnswers.length; index += 1) {
-            const userAnswer = orderedAnswers[index];
-            const questionConfig = questionConfigs[index];
-            const questionTimeLimit = questionConfig.timeLimitSeconds ?? updatedAttempt.quiz.timePerQuestion ?? 60;
-
-            totalTimeSpent += userAnswer.timeSpent;
-
-            let basePoints = 0;
-            let timeBonus = 0;
-            let streakBonus = 0;
-            let totalForQuestion = 0;
-
-            if (userAnswer.isCorrect && !userAnswer.wasSkipped) {
-                // New scoring formula: difficulty-weighted, time-decayed within limit
-                const computed = computeQuestionScore({
-                    isCorrect: true,
-                    responseTimeSeconds: userAnswer.timeSpent,
-                    timeLimitSeconds: questionTimeLimit,
-                    difficulty: userAnswer.question.difficulty,
-                    quizScale,
-                });
-                // Store computed points in timeBonus for UI continuity; base/streak remain 0
-                timeBonus = computed;
-                totalForQuestion = computed;
-                correctAnswers += 1;
-                // Maintain legacy streak tracking for stats, not scoring
-                currentStreak += 1;
-                longestStreak = Math.max(longestStreak, currentStreak);
-            } else {
-                currentStreak = 0;
-            }
-
-            totalPoints += totalForQuestion;
-
-            answerScoreData.push({
-                id: userAnswer.id,
-                basePoints,
-                timeBonus,
-                streakBonus,
-                totalPoints: totalForQuestion,
-            });
-            // Analytics logging removed for production
-        }
-
-        totalPoints = Math.round(totalPoints);
-
-        const answeredCount = orderedAnswers.length;
-        const averageResponseTime =
-            answeredCount > 0 ? totalTimeSpent / answeredCount : 0;
-
-        const totalQuestions = updatedAttempt.totalQuestions || answeredCount;
-        const scorePercentage =
-            totalQuestions > 0 ? (correctAnswers / totalQuestions) * 100 : 0;
-        const passed = scorePercentage >= updatedAttempt.quiz.passingScore;
-
-        const completedAttempt = await prisma.$transaction(
-            async (tx) => {
-                await Promise.all(
-                    answerScoreData.map((answer) =>
-                        tx.userAnswer.update({
-                            where: { id: answer.id },
-                            data: {
-                                basePoints: answer.basePoints,
-                                timeBonus: answer.timeBonus,
-                                streakBonus: answer.streakBonus,
-                                totalPoints: answer.totalPoints,
-                            },
-                        })
-                    )
-                );
-
-                const completionUpdate = await tx.quizAttempt.updateMany({
-                    where: { id, completedAt: null },
-                    data: {
-                        score: scorePercentage,
-                        correctAnswers,
-                        passed,
-                        completedAt: new Date(),
-                        totalPoints,
-                        longestStreak,
-                        averageResponseTime,
-                        totalTimeSpent,
-                    },
-                });
-                if (completionUpdate.count === 0) {
-                    return null;
-                }
-                return tx.quizAttempt.findUnique({
-                    where: { id },
-                    include: {
-                        quiz: { select: quizSelection },
-                        userAnswers: userAnswerSelection,
-                    },
-                });
-            },
-            {
-                timeout: 20000,
-            }
-        );
-
-        if (!completedAttempt) {
-            const latestAttempt = await prisma.quizAttempt.findUnique({
+        const outcome = await withAttemptWrite(id, async tx => {
+            // Get attempt with answers
+            const attempt = await tx.quizAttempt.findUnique({
                 where: { id },
-                include: { quiz: { select: quizSelection } },
+                include: {
+                    quiz: { select: quizSelection },
+                    userAnswers: userAnswerSelection,
+                },
             });
-            if (!latestAttempt) {
+
+            if (!attempt) {
                 throw new NotFoundError("Quiz attempt not found");
             }
-            return successResponse({
-                awardedBadges: [],
-                progression: null,
-                completionBonusAwarded: null,
-                bonusStatus: "APPLIED" as const,
-                attempt: {
-                    id: latestAttempt.id,
-                    quizId: latestAttempt.quizId,
-                    quizSlug: latestAttempt.quiz.slug,
-                    score: latestAttempt.score,
-                    passed: latestAttempt.passed
+
+            // Verify ownership
+            if (attempt.userId !== user.id) {
+                throw new ForbiddenError("You do not have permission to complete this quiz attempt");
+            }
+
+            // Check if already completed
+            if (attempt.completedAt) {
+                return { replay: successResponse({
+                    awardedBadges: [],
+                    progression: null,
+                    completionBonusAwarded: null,
+                    bonusStatus: "APPLIED" as const,
+                    attempt: {
+                        id: attempt.id,
+                        quizId: attempt.quizId,
+                        quizSlug: attempt.quiz.slug,
+                        score: attempt.score,
+                        passed: attempt.passed
+                    }
+                }) };
+            }
+
+            // For grid quizzes, skip batch answer creation — answers are submitted per-cell via /answers/text
+            const isGridCompletion = attempt.quiz.playMode === "GRID_3X3";
+
+            if (!isGridCompletion && batchedAnswers && Array.isArray(batchedAnswers) && batchedAnswers.length > 0) {
+                const validQuestions = attempt.selectedQuestionIds;
+                const uniqueBatchedAnswers = new Map<string, {
+                    questionId: string;
+                    answerId: string | null;
+                    timeSpent: number;
+                }>();
+
+                for (const answer of batchedAnswers) {
+                    if (!validQuestions.includes(answer.questionId)) continue;
+                    if (!uniqueBatchedAnswers.has(answer.questionId)) {
+                        uniqueBatchedAnswers.set(answer.questionId, answer);
+                    }
                 }
+
+                const questionIds = Array.from(uniqueBatchedAnswers.keys());
+
+                const questions = await tx.question.findMany({
+                    where: { id: { in: questionIds } },
+                    include: { answers: true },
+                });
+
+                const questionMap = new Map(questions.map(q => [q.id, q]));
+
+                const alreadyAnswered = new Set(attempt.userAnswers.map((ua) => ua.questionId));
+                const answersToCreate = Array.from(uniqueBatchedAnswers.values())
+                    .map(answer => {
+                        const question = questionMap.get(answer.questionId);
+                        if (!question || alreadyAnswered.has(answer.questionId)) return null;
+
+                        const { isCorrect, wasSkipped } = classifyChoice(answer.answerId, question.answers);
+
+                        return {
+                            attemptId: id,
+                            questionId: answer.questionId,
+                            answerId: answer.answerId,
+                            isCorrect,
+                            wasSkipped,
+                            timeSpent: answer.timeSpent,
+                        };
+                    })
+                    .filter((data): data is NonNullable<typeof data> => data !== null);
+
+                if (answersToCreate.length > 0) {
+                    const created = await tx.userAnswer.createManyAndReturn({
+                        data: answersToCreate,
+                        skipDuplicates: true,
+                        select: { questionId: true, isCorrect: true },
+                    });
+                    // Consistent lock ordering for batches from different attempts.
+                    for (const answer of created.sort((a, b) => a.questionId.localeCompare(b.questionId))) {
+                        await countPersistedAnswer(tx, answer.questionId, answer.isCorrect);
+                    }
+                }
+            }
+
+            // Refresh attempt data with newly inserted answers
+            const updatedAttempt = await tx.quizAttempt.findUnique({
+                where: { id },
+                include: {
+                    quiz: { select: quizSelection },
+                    userAnswers: userAnswerSelection,
+                },
             });
-        }
+
+            if (!updatedAttempt) throw new Error("Failed to reload attempt");
+
+            const orderedAnswersByCreatedAt = [...updatedAttempt.userAnswers].sort(
+                (a, b) => a.createdAt.getTime() - b.createdAt.getTime()
+            );
+            const uniqueAnswersByQuestion = new Map<string, (typeof orderedAnswersByCreatedAt)[number]>();
+            for (const answer of orderedAnswersByCreatedAt) {
+                if (!uniqueAnswersByQuestion.has(answer.questionId)) {
+                    uniqueAnswersByQuestion.set(answer.questionId, answer);
+                }
+            }
+            const orderedAnswers = Array.from(uniqueAnswersByQuestion.values());
+
+            // Precompute quiz scale based on quiz completionBonus and selected questions' configuration
+            const questionConfigs = orderedAnswers.map((ua) => ({
+                difficulty: ua.question.difficulty,
+                timeLimitSeconds: ua.question.timeLimit ?? updatedAttempt.quiz.timePerQuestion ?? 60,
+            }));
+            const quizScale = computeQuizScale({
+                completionBonus: updatedAttempt.quiz.completionBonus ?? 0,
+                questions: questionConfigs,
+            });
+
+            let totalPoints = 0;
+            let totalTimeSpent = 0;
+            let correctAnswers = 0;
+            // Streak is not part of the new scoring; keep for backward-compatible fields
+            let currentStreak = 0;
+            let longestStreak = 0;
+
+            const answerScoreData: {
+                id: string;
+                basePoints: number;
+                timeBonus: number;
+                streakBonus: number;
+                totalPoints: number;
+            }[] = [];
+
+            for (let index = 0; index < orderedAnswers.length; index += 1) {
+                const userAnswer = orderedAnswers[index];
+                const questionConfig = questionConfigs[index];
+                const questionTimeLimit = questionConfig.timeLimitSeconds ?? updatedAttempt.quiz.timePerQuestion ?? 60;
+
+                totalTimeSpent += userAnswer.timeSpent;
+
+                let basePoints = 0;
+                let timeBonus = 0;
+                let streakBonus = 0;
+                let totalForQuestion = 0;
+
+                if (userAnswer.isCorrect && !userAnswer.wasSkipped) {
+                    if (isGridCompletion) {
+                        basePoints = userAnswer.basePoints;
+                        timeBonus = userAnswer.timeBonus;
+                        streakBonus = userAnswer.streakBonus;
+                        totalForQuestion = userAnswer.totalPoints;
+                    } else {
+                        // Standard difficulty-weighted, time-decayed points.
+                        const computed = computeQuestionScore({
+                            isCorrect: true,
+                            responseTimeSeconds: userAnswer.timeSpent,
+                            timeLimitSeconds: questionTimeLimit,
+                            difficulty: userAnswer.question.difficulty,
+                            quizScale,
+                        });
+                        timeBonus = computed;
+                        totalForQuestion = computed;
+                    }
+                    correctAnswers += 1;
+                    // Maintain legacy streak tracking for stats, not scoring
+                    currentStreak += 1;
+                    longestStreak = Math.max(longestStreak, currentStreak);
+                } else {
+                    currentStreak = 0;
+                }
+
+                totalPoints += totalForQuestion;
+
+                answerScoreData.push({
+                    id: userAnswer.id,
+                    basePoints,
+                    timeBonus,
+                    streakBonus,
+                    totalPoints: totalForQuestion,
+                });
+                // Analytics logging removed for production
+            }
+
+            totalPoints = Math.round(totalPoints);
+
+            const answeredCount = orderedAnswers.length;
+            const averageResponseTime =
+                answeredCount > 0 ? totalTimeSpent / answeredCount : 0;
+
+            const totalQuestions = updatedAttempt.totalQuestions || answeredCount;
+            const scorePercentage =
+                totalQuestions > 0 ? (correctAnswers / totalQuestions) * 100 : 0;
+            const passed = scorePercentage >= updatedAttempt.quiz.passingScore;
+
+            // Everything above and the completion write share the attempt lock.
+            if (!isGridCompletion) {
+                await Promise.all(answerScoreData.map(({id: answerId, ...data}) =>
+                    tx.userAnswer.update({ where: { id: answerId }, data })
+                ));
+            }
+            const completedAttempt = await tx.quizAttempt.update({
+                where: { id },
+                data: {
+                    score: scorePercentage, correctAnswers, passed, completedAt: new Date(),
+                    totalPoints, longestStreak, averageResponseTime, totalTimeSpent,
+                },
+                include: { quiz: { select: quizSelection }, userAnswers: userAnswerSelection },
+            });
+            return { attempt, completedAttempt, passed, totalPoints, scorePercentage, averageResponseTime };
+        });
+        if ("replay" in outcome) return outcome.replay;
+        const { attempt, completedAttempt, passed, totalPoints, scorePercentage, averageResponseTime } = outcome;
 
         // Calculate elapsed time for leaderboard (needed before parallel execution)
         const totalElapsedSeconds = Math.floor(

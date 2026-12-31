@@ -1,4 +1,5 @@
 import { Prisma, Difficulty, QuizStatus } from "@prisma/client";
+import { publishedQuizWhere, quizAvailabilityConditions } from "@/lib/quiz-availability";
 import { getSportFilterAliases } from "@/lib/sport-identity";
 
 /**
@@ -66,30 +67,8 @@ export interface PublicQuizFilters {
  * Build type-safe where clause for public quiz queries
  */
 export function buildPublicQuizWhereClause(filters: PublicQuizFilters, now = new Date()): Prisma.QuizWhereInput {
-  const where: Prisma.QuizWhereInput = {
-    isPublished: true,
-    status: "PUBLISHED",
-  };
-
-  const andConditions: Prisma.QuizWhereInput[] = [];
-
-  // Time-based filtering
-  if (filters.comingSoon) {
-    where.startTime = { gt: now };
-  } else {
-    andConditions.push({
-      OR: [
-        { startTime: null },
-        { startTime: { lte: now } },
-      ],
-    });
-    andConditions.push({
-      OR: [
-        { endTime: null },
-        { endTime: { gte: now } },
-      ],
-    });
-  }
+  const where: Prisma.QuizWhereInput = { ...publishedQuizWhere };
+  const andConditions = quizAvailabilityConditions(now, filters.comingSoon);
 
   // Search filter
   if (filters.search) {
