@@ -1,3 +1,4 @@
+import { quizAvailabilityConditions } from "@/lib/quiz-availability";
 import "server-only";
 
 import { prisma } from "@/lib/db";
@@ -27,10 +28,9 @@ type CollectionQuizWithSummary = {
   };
 };
 
-const PLAYABLE_QUIZ_FILTER = {
-  isPublished: true,
-  status: "PUBLISHED" as const,
-};
+function playableQuiz() {
+  return { AND: quizAvailabilityConditions(new Date()) };
+}
 
 const COLLECTION_FAIL_OPEN_CODES = new Set([
   "P2021", // table missing
@@ -608,6 +608,7 @@ function getNextUncompletedQuiz(
 }
 
 export async function listPublishedCollections(filters: PublicCollectionListFilters) {
+  const playable = playableQuiz();
   const { page, limit, skip } = parsePagination(filters);
   const where: Prisma.CollectionWhereInput = {
     status: CollectionStatus.PUBLISHED,
@@ -633,7 +634,7 @@ export async function listPublishedCollections(filters: PublicCollectionListFilt
         },
         quizzes: {
           where: {
-            quiz: PLAYABLE_QUIZ_FILTER,
+            quiz: playable,
           },
           orderBy: { order: "asc" },
           take: 3,
@@ -652,7 +653,7 @@ export async function listPublishedCollections(filters: PublicCollectionListFilt
         },
         _count: {
           select: {
-            quizzes: true,
+            quizzes: { where: { quiz: playable } },
             userProgress: true,
           },
         },
@@ -732,7 +733,7 @@ export async function getPublishedCollectionDetail(
       },
       quizzes: {
         where: {
-          quiz: PLAYABLE_QUIZ_FILTER,
+          quiz: playableQuiz(),
         },
         orderBy: { order: "asc" },
         include: {
@@ -790,11 +791,9 @@ export async function getPublishedCollectionDetail(
       progress = {
         startedAt: userProgress.startedAt.toISOString(),
         lastPlayedAt: userProgress.lastPlayedAt.toISOString(),
-        completedQuizCount: Math.max(
-          userProgress.completedQuizCount,
-          completedQuizIds.size
-        ),
-        completedAt: userProgress.completedAt?.toISOString() ?? null,
+        completedQuizCount: completedQuizIds.size,
+        completedAt: collection.quizzes.length > 0 && completedQuizIds.size === collection.quizzes.length
+          ? userProgress.completedAt?.toISOString() ?? null : null,
         nextQuiz: getNextUncompletedQuiz(collection.quizzes, completedQuizIds),
       };
     }
@@ -822,7 +821,7 @@ export async function startOrResumeCollection(userId: string, collectionId: stri
     include: {
       quizzes: {
         where: {
-          quiz: PLAYABLE_QUIZ_FILTER,
+          quiz: playableQuiz(),
         },
         orderBy: { order: "asc" },
         include: {
@@ -891,13 +890,18 @@ export async function startOrResumeCollection(userId: string, collectionId: stri
 }
 
 export async function listUserInProgressCollections(userId: string) {
+  const playable = playableQuiz();
   const progressRows = await prisma.userCollectionProgress.findMany({
     where: {
       userId,
       collection: {
         status: CollectionStatus.PUBLISHED,
+        quizzes: { some: { quiz: {
+          ...playable,
+          attempts: { none: { userId, completedAt: { not: null } } },
+        } } },
       },
-      completedAt: null,
+
     },
     orderBy: [{ lastPlayedAt: "desc" }],
     include: {
@@ -911,7 +915,7 @@ export async function listUserInProgressCollections(userId: string) {
           type: true,
           quizzes: {
             where: {
-              quiz: PLAYABLE_QUIZ_FILTER,
+              quiz: playable,
             },
             orderBy: { order: "asc" },
             include: {
@@ -930,41 +934,32 @@ export async function listUserInProgressCollections(userId: string) {
     take: 20,
   });
 
-  return Promise.all(
-    progressRows.map(async (row) => {
-      if (row.collection.quizzes.length === 0) {
-        return null;
-      }
+  const ids = new Set(progressRows.flatMap(row => row.collection.quizzes.map(entry => entry.quizId)));
+  const completed = await getCompletedQuizIdSetForQuizIds(userId, [...ids]);
 
-      const completedQuizIds = await getCompletedQuizIdSetForQuizIds(
-        userId,
-        row.collection.quizzes.map((entry) => entry.quizId)
-      );
-      const nextQuiz = getNextUncompletedQuiz(row.collection.quizzes, completedQuizIds);
-
-      return {
-        collectionId: row.collection.id,
-        collection: {
-          id: row.collection.id,
-          name: row.collection.name,
-          slug: row.collection.slug,
-          description: row.collection.description,
-          coverImageUrl: row.collection.coverImageUrl,
-          type: row.collection.type,
-          totalQuizzes: row.collection.quizzes.length,
-        },
-        progress: {
-          startedAt: row.startedAt.toISOString(),
-          lastPlayedAt: row.lastPlayedAt.toISOString(),
-          completedQuizCount: Math.max(
-            row.completedQuizCount,
-            completedQuizIds.size
-          ),
-        },
-        nextQuiz,
-      };
-    })
-  ).then((rows) => rows.filter((row): row is NonNullable<typeof row> => row !== null));
+  return progressRows.flatMap(row => {
+    const { collection } = row;
+    const nextQuiz = getNextUncompletedQuiz(collection.quizzes, completed);
+    if (!nextQuiz) return [];
+    return [{
+      collectionId: collection.id,
+      collection: {
+        id: collection.id,
+        name: collection.name,
+        slug: collection.slug,
+        description: collection.description,
+        coverImageUrl: collection.coverImageUrl,
+        type: collection.type,
+        totalQuizzes: collection.quizzes.length,
+      },
+      progress: {
+        startedAt: row.startedAt.toISOString(),
+        lastPlayedAt: row.lastPlayedAt.toISOString(),
+        completedQuizCount: collection.quizzes.filter(entry => completed.has(entry.quizId)).length,
+      },
+      nextQuiz,
+    }];
+  });
 }
 
 export async function listUserInProgressCollectionsSafe(
@@ -1006,7 +1001,7 @@ export async function touchCollectionProgressOnQuizCompletion(
       const allQuizzes = await prisma.collectionQuiz.findMany({
         where: {
           collectionId,
-          quiz: PLAYABLE_QUIZ_FILTER,
+          quiz: playableQuiz(),
         },
         select: {
           quizId: true,

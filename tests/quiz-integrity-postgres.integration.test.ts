@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { listUserInProgressCollections, startOrResumeCollection } from "@/lib/services/collection.service";
 import type { NextRequest } from "next/server";
 import { recoverEffects } from "@/lib/services/completion-recovery.service";
 import { prisma } from "@/lib/db";
@@ -96,6 +97,29 @@ suite("quiz persistence integrity", () => {
     expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
     expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
   });
+  test("a newly opened quiz returns a completed collection to the player's queue", async () => {
+    const viewer = await prisma.user.create({ data: { email: "collection-viewer@example.test" } });
+    const later = await limitedQuiz("collection-later");
+    const open = await limitedQuiz("collection-open");
+    await prisma.quiz.update({ where: { id: later.id }, data: { startTime: new Date(Date.now() + 86400000) } });
+    const collection = await prisma.collection.create({ data: {
+      name: "Schedule", slug: "integrity-schedule", status: "PUBLISHED",
+      quizzes: { create: [{ quizId: later.id, order: 1 }, { quizId: open.id, order: 2 }] },
+    } });
+    expect(await startOrResumeCollection(viewer.id, collection.id)).toMatchObject({
+      nextQuiz: { id: open.id }, progress: { totalQuizzes: 1 },
+    });
+    await prisma.quizAttempt.create({ data: {
+      userId: viewer.id, quizId: open.id, totalQuestions: 1, selectedQuestionIds: [questionId], completedAt: new Date(),
+    } });
+    expect((await startOrResumeCollection(viewer.id, collection.id)).progress.completedAt).toBeTruthy();
+    expect(await listUserInProgressCollections(viewer.id)).toEqual([]);
+    await prisma.quiz.update({ where: { id: later.id }, data: { startTime: null } });
+    expect(await listUserInProgressCollections(viewer.id)).toMatchObject([{
+      nextQuiz: { id: later.id }, progress: { completedQuizCount: 1 }, collection: { totalQuizzes: 2 },
+    }]);
+  });
+
   test("resumes an owned open attempt at the limit without creating another or exposing keys", async () => {
     const quiz = await limitedQuiz("integrity-resume");
     const run = await attempt(quiz.id);
