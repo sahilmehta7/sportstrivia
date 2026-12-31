@@ -14,6 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 import { AttemptLimitBanner } from "@/components/quiz/AttemptLimitBanner";
 import { ENABLE_NEW_QUIZ_UI } from "@/lib/config/quiz-ui";
 import { QuizPlayUI } from "@/components/quiz/QuizPlayUI";
+import { draftKey, draftLifetime, readDraft, saveDraft, type QuizDraft } from "@/lib/quiz-draft";
 import { trackEvent } from "@/lib/analytics";
 
 interface AttemptLimitClientInfo {
@@ -25,6 +26,7 @@ interface AttemptLimitClientInfo {
 }
 
 interface QuizPlayClientProps {
+  userId: string;
   quizId: string;
   quizTitle: string;
   quizSlug: string;
@@ -67,7 +69,10 @@ interface QuestionFeedback {
   explanation?: string | null;
 }
 
-export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimit }: QuizPlayClientProps) {
+export function QuizPlayClient({ userId, quizId, quizTitle, quizSlug, initialAttemptLimit }: QuizPlayClientProps) {
+  const key = draftKey(userId, quizId);
+  const draft = useRef<QuizDraft | null>(null);
+  const startedOnce = useRef(false);
   const router = useRouter();
   const { toast } = useToast();
   const [status, setStatus] = useState<
@@ -132,8 +137,12 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       const limit = computeTimeLimit(question);
       setCurrentTimeLimit(limit);
       setTimeLeft(limit);
+      if (draft.current) {
+        draft.current.deadline = Date.now() + limit * 1000;
+        saveDraft(key, draft.current);
+      }
     },
-    [computeTimeLimit]
+    [computeTimeLimit, key]
   );
 
   const batchedAnswersRef = useRef<Array<{
@@ -187,6 +196,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
 
     setFeedback(null);
     setCurrentQuestion(null);
+    saveDraft(key, null);
     setStatus("redirecting");
     const extra = badges.length ? `&badges=${encodeURIComponent(badges.join(","))}` : "";
     router.push(`/quizzes/${quizSlug}/results/${id}?fresh=1${extra}`);
@@ -194,9 +204,9 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       quizId, quizTitle, attemptId: id, recovered,
       confirmation_ms: Math.round(performance.now() - started),
     });
-  }, [quizId, quizTitle, quizSlug, router]);
+  }, [key, quizId, quizTitle, quizSlug, router]);
 
-  const startAttempt = useCallback(async () => {
+  const startAttempt = useCallback(async (saved: QuizDraft | null) => {
     setStatus("loading");
     clearTimer();
     clearAdvanceTimeout();
@@ -207,7 +217,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       const response = await fetch("/api/attempts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quizId }),
+        body: JSON.stringify({ quizId, resumeAttemptId: saved?.id }),
       });
 
       const result = await response.json();
@@ -217,6 +227,15 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
         return;
       }
 
+      if (saved && response.status === 409 && result.data?.completed) {
+        saveDraft(key, null);
+        router.replace(`/quizzes/${quizSlug}/results/${saved.id}`);
+        return;
+      }
+      if (saved && [404, 410].includes(response.status)) {
+        saveDraft(key, null);
+        throw new Error("This attempt is no longer available.");
+      }
       if (!response.ok) {
         if (result?.code === "ATTEMPT_LIMIT_REACHED") {
           const limitInfo: AttemptLimitClientInfo = {
@@ -282,22 +301,40 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
         throw new Error("Quiz has no questions available right now.");
       }
 
-      trackEvent("quiz_start", { quizId, quizTitle });
+      if (saved && (saved.id !== attempt.id || saved.answers.some(({ questionId, answerId }, i) => {
+        const question = readyQuestions[i];
+        return question?.id !== questionId || (answerId !== null && !question.answers.some(a => a.id === answerId));
+      }))) {
+        throw new Error("The questions have changed. Your answers could not be restored.");
+      }
+
+      const index = saved?.answers.length ?? 0;
+      const firstQuestion = readyQuestions[index] ?? null;
+      const initialLimit = firstQuestion?.timeLimit || quiz.timePerQuestion || 60;
+      const now = Date.now();
+      draft.current = saved ?? {
+        id: attempt.id,
+        expires: Math.min((Date.parse(attempt.startedAt) || now) + draftLifetime,
+          Date.parse(attemptLimitMeta?.resetAt) || Infinity),
+        deadline: now + initialLimit * 1000,
+        answers: [],
+      };
+      batchedAnswersRef.current = draft.current.answers;
+      saveDraft(key, draft.current);
+      if (!saved) trackEvent("quiz_start", { quizId, quizTitle });
 
       setQuestions(readyQuestions);
       setTotalQuestions(readyQuestions.length || totalFromServer || 0);
-      setCurrentIndex(0);
+      setCurrentIndex(index);
       setFeedback(null);
-
-      const firstQuestion = readyQuestions[0] ?? null;
       setCurrentQuestion(firstQuestion);
-
-      const initialLimit = firstQuestion
-        ? firstQuestion.timeLimit ?? quiz.timePerQuestion ?? 60
-        : quiz.timePerQuestion ?? 60;
+      if (!firstQuestion) {
+        setStatus("submission-error");
+        return;
+      }
 
       setCurrentTimeLimit(initialLimit);
-      setTimeLeft(initialLimit);
+      setTimeLeft(Math.max(0, Math.min(initialLimit, Math.ceil((draft.current.deadline - now) / 1000))));
 
       setStatus("in-progress");
     } catch (error: any) {
@@ -308,23 +345,26 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       });
       setStatus("error");
     }
-  }, [clearAdvanceTimeout, clearTimer, initialAttemptLimit, quizId, quizSlug, quizTitle, router, toast]);
+  }, [clearAdvanceTimeout, clearTimer, initialAttemptLimit, key, quizId, quizSlug, quizTitle, router, toast]);
 
   useEffect(() => {
-    if (initialAttemptLimit?.isLocked) {
+    if (startedOnce.current) return;
+    startedOnce.current = true;
+    const saved = readDraft(key);
+    if (!saved && initialAttemptLimit?.isLocked) {
       setStatus("limit-reached");
       setLimitLockInfo(initialAttemptLimit);
       setAttemptLimit(initialAttemptLimit);
       return () => undefined;
     }
 
-    startAttempt();
+    void startAttempt(saved);
 
     return () => {
       clearTimer();
       clearAdvanceTimeout();
     };
-  }, [clearAdvanceTimeout, clearTimer, initialAttemptLimit, startAttempt]);
+  }, [clearAdvanceTimeout, clearTimer, initialAttemptLimit, key, startAttempt]);
 
   const handleAnswer = useCallback(
     async (answerId: string | null, fromTimer = false) => {
@@ -367,6 +407,11 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
         answerId,
         timeSpent,
       });
+
+      if (draft.current) {
+        draft.current.deadline = Date.now() + computeTimeLimit(nextQuestion) * 1000;
+        saveDraft(key, draft.current);
+      }
 
       setFeedback({
         isCorrect: optimisticIsCorrect,
@@ -412,6 +457,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       currentIndex,
       currentQuestion,
       feedback,
+      key,
       pendingQuestionId,
       questions,
       resetTimerForQuestion,
@@ -431,21 +477,16 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
       };
     }
 
-    timerRef.current = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearTimer();
-          void handleAnswer(null, true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (timeLeft <= 0) {
+      void handleAnswer(null, true);
+      return;
+    }
+    timerRef.current = setInterval(() => setTimeLeft(prev => Math.max(0, prev - 1)), 1000);
 
     return () => {
       clearTimer();
     };
-  }, [clearTimer, currentQuestion, feedback, handleAnswer, status]);
+  }, [clearTimer, currentQuestion, feedback, handleAnswer, status, timeLeft]);
 
   useEffect(() => {
     return () => {
@@ -640,8 +681,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
         <Alert>
           <AlertTitle>We couldn’t confirm your score</AlertTitle>
           <AlertDescription>
-            Your answers are still in this tab. Check your connection and retry before
-            refreshing or leaving. Retrying uses the same attempt.
+            Your answers are still in this tab. Check your connection and retry. Retrying uses the same attempt.
           </AlertDescription>
         </Alert>
         <Button disabled={isCompleting} onClick={() => startCompletion(completeAttempt)}>

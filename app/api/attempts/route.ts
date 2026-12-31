@@ -4,22 +4,41 @@ import { requireAuth } from "@/lib/auth-helpers";
 import { handleError, successResponse, NotFoundError, BadRequestError } from "@/lib/errors";
 import { z } from "zod";
 import { getTopicIdsWithDescendants } from "@/lib/services/topic.service";
-import { checkAttemptLimit } from "@/lib/services/attempt-limit.service";
+import { draftLifetime } from "@/lib/quiz-draft";
+import { checkAttemptLimit, getAttemptWindowStart } from "@/lib/services/attempt-limit.service";
 import { quizAvailability } from "@/lib/quiz-availability";
 import { shuffleArray } from "@/lib/utils";
 
 const startAttemptSchema = z.object({
+  resumeAttemptId: z.string().cuid().optional(),
   quizId: z.string().cuid(),
   isPracticeMode: z.boolean().optional().default(false),
 });
 
-// POST /api/attempts - Start a new quiz attempt
+const attemptInclude = {
+  quiz: {
+    select: {
+      title: true,
+      slug: true,
+      duration: true,
+      timePerQuestion: true,
+      passingScore: true,
+      showHints: true,
+      negativeMarkingEnabled: true,
+      penaltyPercentage: true,
+      bonusPointsPerSecond: true,
+      timeBonusEnabled: true,
+    },
+  },
+} as const;
+
+// Start or resume a quiz attempt
 export async function POST(request: NextRequest) {
   try {
     const user = await requireAuth();
 
     const body = await request.json();
-    const { quizId, isPracticeMode } = startAttemptSchema.parse(body);
+    const { quizId, isPracticeMode, resumeAttemptId } = startAttemptSchema.parse(body);
 
     // Get quiz with questions
     const quiz = (await prisma.quiz.findUnique({
@@ -49,10 +68,28 @@ export async function POST(request: NextRequest) {
       case "expired": throw new BadRequestError("Quiz has ended");
     }
 
-    // Select questions based on selection mode
+    if (resumeAttemptId && (isGridMode || isPracticeMode)) {
+      throw new BadRequestError("This mode cannot be resumed");
+    }
+    const existing = resumeAttemptId ? await prisma.quizAttempt.findFirst({
+      where: { id: resumeAttemptId, quizId, userId: user.id, isPracticeMode: false },
+      include: attemptInclude,
+    }) : null;
+    if (resumeAttemptId && !existing) throw new NotFoundError("Attempt not found");
+    if (existing) {
+      if (existing.completedAt) return successResponse({ completed: true }, 409);
+      const windowStart = getAttemptWindowStart(quiz.attemptResetPeriod, now);
+      if (now.getTime() - existing.startedAt.getTime() >= draftLifetime ||
+          (quiz.maxAttemptsPerUser && windowStart && existing.startedAt < windowStart)) {
+        return successResponse({ expired: true }, 410);
+      }
+    }
+
     let selectedQuestionIds: string[] = [];
 
-    if (quiz.questionSelectionMode === "FIXED") {
+    if (existing) {
+      selectedQuestionIds = existing.selectedQuestionIds;
+    } else if (quiz.questionSelectionMode === "FIXED") {
       // Use all questions in order
       selectedQuestionIds = quiz.questionPool.map((qp: any) => qp.questionId);
     } else if (quiz.questionSelectionMode === "TOPIC_RANDOM") {
@@ -85,7 +122,7 @@ export async function POST(request: NextRequest) {
     selectedQuestionIds = [...new Set(selectedQuestionIds)];
 
     // Randomize question order if configured
-    if (quiz.randomizeQuestionOrder) {
+    if (!existing && quiz.randomizeQuestionOrder) {
       selectedQuestionIds = shuffleArray(selectedQuestionIds as string[]);
     }
 
@@ -96,7 +133,7 @@ export async function POST(request: NextRequest) {
     // Use transaction to ensure atomicity of attempt creation and question fetching
     const { attempt, questionRecords, attemptLimitMetadata } = await prisma.$transaction(async (tx) => {
       // Competitive starts for a user must count and insert serially across all instances.
-      if (!isPracticeMode) {
+      if (!existing && !isPracticeMode) {
         const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "User" WHERE id = ${user.id} FOR NO KEY UPDATE`;
         if (!rows.length) throw new NotFoundError("User not found");
       }
@@ -106,7 +143,7 @@ export async function POST(request: NextRequest) {
         case "upcoming": throw new BadRequestError("Quiz has not started yet");
         case "expired": throw new BadRequestError("Quiz has ended");
       }
-      const attemptLimitResult = await checkAttemptLimit(tx, {
+      const attemptLimitResult = existing ? null : await checkAttemptLimit(tx, {
         userId: user.id, quiz, isPracticeMode, referenceDate: startedAt,
       });
       const attemptLimitMetadata = attemptLimitResult ? {
@@ -117,7 +154,7 @@ export async function POST(request: NextRequest) {
       } : null;
 
       // Create quiz attempt
-      const attemptResult = (await tx.quizAttempt.create({
+      const attemptResult = existing ?? (await tx.quizAttempt.create({
         data: {
           userId: user.id,
           quizId: quiz.id,
@@ -126,22 +163,7 @@ export async function POST(request: NextRequest) {
           totalQuestions: selectedQuestionIds.length,
           isPracticeMode,
         },
-        include: {
-          quiz: {
-            select: {
-              title: true,
-              slug: true,
-              duration: true,
-              timePerQuestion: true,
-              passingScore: true,
-              showHints: true,
-              negativeMarkingEnabled: true,
-              penaltyPercentage: true,
-              bonusPointsPerSecond: true,
-              timeBonusEnabled: true,
-            },
-          },
-        },
+        include: attemptInclude,
       })) as any;
 
       const questionResults = await tx.question.findMany({
@@ -223,7 +245,7 @@ export async function POST(request: NextRequest) {
         playMode: "GRID_3X3",
         playConfig: quiz!.playConfig,
       }),
-    }, 201);
+    }, existing ? 200 : 201);
   } catch (error) {
     return handleError(error);
   }

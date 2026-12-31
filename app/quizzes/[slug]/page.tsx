@@ -307,7 +307,9 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
 
                   <div className="flex flex-col items-start gap-4 pt-2 sm:flex-row">
                     <StartQuizButton
-                      quiz={quiz}
+                      userId={isGrid ? undefined : user?.id}
+                      quiz={{ id: quiz.id, slug: quiz.slug, isPublished: quiz.isPublished,
+                        status: quiz.status, startTime: quiz.startTime, endTime: quiz.endTime }}
                       isSignedIn={Boolean(user?.id)}
                       now={now}
                       attemptLimit={attemptLimitStatus}
