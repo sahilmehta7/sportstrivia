@@ -103,6 +103,88 @@ suite("quiz persistence integrity", () => {
     expect(responses.map(response => response.status).sort()).toEqual([201, 403, 403, 403]);
     expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
   });
+  test("commits awarded points, topic stats, bonus and leaderboard with completion exactly once", async () => {
+    const quiz = await limitedQuiz("integrity-atomic-completion");
+    await prisma.quiz.update({ where: { id: quiz.id }, data: { completionBonus: 25 } });
+    const run = await attempt(quiz.id);
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const beforeTopic = await prisma.userTopicStats.findUnique({ where: { userId_topicId: { userId, topicId } } });
+    const payload = request({ answers: [{ questionId, answerId, timeSpent: 5 }] });
+    const response = await complete(payload, params(run.id));
+    expect(response.status).toBe(200);
+    const saved = await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id } });
+    expect(saved.coreEffectsAppliedAt).not.toBeNull();
+    expect(saved.completionBonusAwarded).toBe(25);
+    expect((await response.json()).data).toMatchObject({ bonusStatus: "APPLIED", completionBonusAwarded: 25 });
+    const updatedUser = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(updatedUser.totalPoints - before.totalPoints).toBe(saved.totalPoints);
+    expect(await prisma.quizCompletionBonusAward.count({ where: { quizId: quiz.id, userId } })).toBe(1);
+    expect(await prisma.quizLeaderboard.findUnique({ where: { quizId_userId: { quizId: quiz.id, userId } } }))
+      .toMatchObject({ attempts: 1, bestPoints: saved.totalPoints });
+    const stats = await prisma.userTopicStats.findUniqueOrThrow({ where: { userId_topicId: { userId, topicId } } });
+    expect(stats.questionsAnswered - (beforeTopic?.questionsAnswered ?? 0)).toBe(1);
+    const replay = await complete(payload, params(run.id));
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).data).toMatchObject({ bonusStatus: "APPLIED", completionBonusAwarded: 25 });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).totalPoints).toBe(updatedUser.totalPoints);
+    expect((await prisma.quizLeaderboard.findUniqueOrThrow({ where: { quizId_userId: { quizId: quiz.id, userId } } })).attempts).toBe(1);
+  });
+  test("keeps practice points but excludes practice from bonus and ranked leaderboard", async () => {
+    const quiz = await limitedQuiz("integrity-practice-core");
+    await prisma.quiz.update({ where: { id: quiz.id }, data: { completionBonus: 25 } });
+    const run = await prisma.quizAttempt.create({ data: {
+      quizId: quiz.id, userId, isPracticeMode: true, selectedQuestionIds: [questionId], totalQuestions: 1,
+    } });
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect((await complete(request({ answers: [{ questionId, answerId, timeSpent: 5 }] }), params(run.id))).status).toBe(200);
+    const saved = await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id } });
+    expect(saved.completionBonusAwarded).toBe(0);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).totalPoints - before.totalPoints).toBe(saved.totalPoints);
+    expect(await prisma.quizCompletionBonusAward.count({ where: { quizId: quiz.id, userId } })).toBe(0);
+    expect(await prisma.quizLeaderboard.count({ where: { quizId: quiz.id, userId } })).toBe(0);
+  });
+  native("serializes two completions for the same user and awards one bonus", async () => {
+    const quiz = await limitedQuiz("integrity-concurrent-completion");
+    await prisma.quiz.update({ where: { id: quiz.id }, data: { completionBonus: 25 } });
+    // Distinct questions ensure their counter locks cannot serialize these attempts for us.
+    const secondQuestion = await prisma.question.create({ data: {
+      topicId, questionText: "Another team?", answers: { create: { answerText: "Liverpool", isCorrect: true } },
+    }, include: { answers: true } });
+    const runs = [await attempt(quiz.id), await prisma.quizAttempt.create({ data: {
+      quizId: quiz.id, userId, selectedQuestionIds: [secondQuestion.id], totalQuestions: 1,
+    } })];
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    const beforeTopic = await prisma.userTopicStats.findUniqueOrThrow({ where: { userId_topicId: { userId, topicId } } });
+    const responses = await Promise.all(runs.map((run, index) => complete(request({ answers: [{
+      questionId: index === 0 ? questionId : secondQuestion.id,
+      answerId: index === 0 ? answerId : secondQuestion.answers[0].id, timeSpent: 5,
+    }] }), params(run.id))));
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    const saved = await prisma.quizAttempt.findMany({ where: { id: { in: runs.map(run => run.id) } } });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).totalPoints - before.totalPoints)
+      .toBe(saved.reduce((sum, run) => sum + run.totalPoints, 0));
+    expect(await prisma.quizCompletionBonusAward.count({ where: { quizId: quiz.id, userId } })).toBe(1);
+    expect(saved.map(run => run.completionBonusAwarded).sort()).toEqual([0, 25]);
+    expect((await prisma.userTopicStats.findUniqueOrThrow({ where: { userId_topicId: { userId, topicId } } })).questionsAnswered - beforeTopic.questionsAnswered).toBe(2);
+    expect((await prisma.quizLeaderboard.findUniqueOrThrow({ where: { quizId_userId: { quizId: quiz.id, userId } } })).attempts).toBe(2);
+  });
+  native("rolls back completion, progression and bonus if the leaderboard write fails", async () => {
+    const quiz = await limitedQuiz("integrity-completion-rollback");
+    await prisma.quiz.update({ where: { id: quiz.id }, data: { completionBonus: 25 } });
+    const run = await attempt(quiz.id);
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await prisma.$executeRaw`ALTER TABLE "QuizLeaderboard" ADD CONSTRAINT integrity_reject_leaderboard CHECK (attempts <> 1) NOT VALID`;
+    try {
+      const response = await complete(request({ answers: [{ questionId, answerId, timeSpent: 5 }] }), params(run.id));
+      expect(response.status).toBe(500);
+      expect((await prisma.quizAttempt.findUniqueOrThrow({ where: { id: run.id } })).completedAt).toBeNull();
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).totalPoints).toBe(before.totalPoints);
+      expect(await prisma.quizCompletionBonusAward.count({ where: { quizId: quiz.id, userId } })).toBe(0);
+      expect(await prisma.userAnswer.count({ where: { attemptId: run.id } })).toBe(0);
+    } finally {
+      await prisma.$executeRaw`ALTER TABLE "QuizLeaderboard" DROP CONSTRAINT integrity_reject_leaderboard`;
+    }
+  });
   native("rolls back rarity counts when grid answer insertion fails", async () => {
     const run = await attempt(gridId);
     // Inject failure at the real database write, not in the application.

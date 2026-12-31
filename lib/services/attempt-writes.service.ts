@@ -9,7 +9,7 @@ export function withAttemptWrite<T>(attemptId: string, write: (tx: Transaction) 
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "QuizAttempt" WHERE id = ${attemptId} FOR UPDATE`;
     return write(tx);
-  }, { timeout: 20_000 });
+  }, { isolationLevel: "ReadCommitted", timeout: 20_000 });
 }
 
 /** Reuse the same MCQ validation for individual and batched answers. */

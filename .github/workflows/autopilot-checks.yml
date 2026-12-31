@@ -50,6 +50,8 @@ jobs:
           cp prisma/migrations/migration_lock.toml "$migrations/"
           cat > "$migrations/20260401000000_ci_legacy_schema/migration.sql" <<'SQL'
           CREATE TABLE "User" (id TEXT PRIMARY KEY, role TEXT NOT NULL);
+          CREATE TABLE "QuizAttempt" (id TEXT PRIMARY KEY, "completedAt" TIMESTAMP);
+          INSERT INTO "QuizAttempt" VALUES ('legacy-attempt', NOW());
           CREATE TYPE "InterestPreferenceSource" AS ENUM ('PROFILE');
           CREATE TABLE "UserFollowedTopic" ("userId" TEXT, "topicId" TEXT);
           CREATE TABLE "UserInterestPreference" (
@@ -68,11 +70,14 @@ jobs:
           cp -R prisma/migrations/20260403193000_single_model_interests_cutover \
             prisma/migrations/20261204000000_add_autopilot_batches \
             prisma/migrations/20261204141000_sportstrivia_oauth_grants \
-            prisma/migrations/20261204150000_mcp_tool_idempotency "$migrations/"
+            prisma/migrations/20261204150000_mcp_tool_idempotency \
+            prisma/migrations/20261231121500_atomic_completion_core "$migrations/"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           applied_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
-          test "$applied_count" = 5
+          test "$applied_count" = 6
+          legacy_unknown=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "QuizAttempt" WHERE "coreEffectsAppliedAt" IS NULL AND "completionBonusAwarded" IS NULL')
+          test "$legacy_unknown" = 1
           backfilled_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c "SELECT COUNT(*) FROM \"UserInterestPreference\" WHERE \"userId\" = 'legacy-user' AND \"topicId\" = 'legacy-topic'")
           test "$backfilled_count" = 1
       - name: Exercise OAuth routes against PostgreSQL
