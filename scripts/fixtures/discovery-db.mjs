@@ -20,6 +20,10 @@ const ddl = execFileSync(process.execPath, [
 const db = await PGlite.create();
 await db.exec(ddl);
 await db.exec(`
+  ALTER TABLE "Topic" ADD COLUMN fts tsvector GENERATED ALWAYS AS (
+    to_tsvector('english', coalesce(name,'') || ' ' || coalesce(slug,'') || ' ' || coalesce(description,''))
+  ) STORED;
+  CREATE INDEX fixture_topic_fts ON "Topic" USING GIN (fts);
   CREATE TABLE "DiscoveryFixtureMarker" (name text PRIMARY KEY);
   INSERT INTO "DiscoveryFixtureMarker" VALUES ('sportstrivia-discovery-fixture');
   INSERT INTO "Topic" (id,name,slug,"schemaType","parentId",level,"description","displayEmoji","seoKeywords","schemaSameAs","alternateNames","updatedAt") VALUES

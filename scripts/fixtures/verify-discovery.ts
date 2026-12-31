@@ -14,7 +14,7 @@ async function main() {
     const marker = await prisma.$queryRaw<Array<{ name: string }>>`SELECT name FROM "DiscoveryFixtureMarker"`;
     assert.deepEqual(marker.map(row => row.name), ["sportstrivia-discovery-fixture"]);
     const { getRootTopics, getFeaturedTopics } = await import("@/lib/services/topic.service");
-    const { getPublicQuizList } = await import("@/lib/services/public-quiz.service");
+    const { getPublicQuizList, getPublicQuizSportRails } = await import("@/lib/services/public-quiz.service");
     const hubs = await getRootTopics();
     assert.deepEqual(hubs.map(h => h.slug), ["american-football", "badminton", "cricket", "football", "tennis"]);
     const cricket = hubs.find(h => h.slug === "cricket");
@@ -37,6 +37,26 @@ async function main() {
     const lowerCase = await getPublicQuizList({ sport: "american football" }, { telemetryEnabled: false });
     assert.deepEqual(lowerCase.quizzes.map(q => q.id), ["nfl-a"]);
     console.log("PASS: live SQL union, ancestor counts, exact-tag scope, publication windows, alias filter and page boundaries");
+
+    const fixturePrefix = "fixture-catalogue-volume-";
+    await prisma.quiz.createMany({
+      data: Array.from({ length: 14 }, (_, index) => ({
+        id: fixturePrefix + index, slug: fixturePrefix + index, title: "Fixture " + index,
+        sport: index % 2 ? "Football" : "Soccer", status: "PUBLISHED", isPublished: true, seoKeywords: [],
+      })),
+    });
+    try {
+      const rails = await getPublicQuizSportRails();
+      const footballRail = rails.find(rail => rail.sport === "Football");
+      assert.equal(footballRail?.total, 17);
+      assert.equal(footballRail?.items.length, 12);
+      assert.equal(rails.find(rail => rail.sport === "American Football")?.total, 1);
+      assert.ok(footballRail?.items.every(quiz => quiz.sport !== "American Football"));
+      assert.equal((await getPublicQuizList({ sport: "Football", page: 2 }, { telemetryEnabled: false })).quizzes.length, 5);
+    } finally {
+      await prisma.quiz.deleteMany({ where: { id: { startsWith: fixturePrefix } } });
+    }
+    console.log("PASS: bounded sport previews, accurate alias counts and full pagination");
 
     // Change pool membership on the isolated fixture and check both read paths.
     await prisma.quizQuestionPool.delete({ where: { id: "p1" } });

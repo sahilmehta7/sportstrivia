@@ -33,7 +33,7 @@ try {
       return url.origin === parsed.origin || ["data:", "blob:"].includes(url.protocol)
         ? route.continue() : route.abort();
     });
-    for (const [route, slug] of [["/topics", "topics"], ["/quizzes", "quizzes"], ["/quizzes?sport=Football", "football"], ["/topics/cricket", "cricket"], ["/", "home"]]) {
+    for (const [route, slug] of [["/topics", "topics"], ["/quizzes", "quizzes"], ["/quizzes?sport=Football", "football"], ["/topics/cricket", "cricket"], ["/", "home"], ["/search", "search"], ["/quizzes/european-cup", "quiz-detail"]]) {
       const response = await page.goto(base + route, { waitUntil: "domcontentloaded", timeout: 60000 });
       assert.ok(response?.ok(), `${name}: ${route} response ${response?.status()}`);
       await page.locator("h1:visible").first().waitFor({ state: "visible", timeout: 30000 });
@@ -76,6 +76,20 @@ try {
       }
       if (slug === "cricket") {
         await page.getByText("IPL Finals: The Deciders", { exact: true }).first().waitFor({ state: "visible" });
+      }
+      if (slug === "search") {
+        const search = page.getByRole("searchbox", { name: "Search quizzes and topics" });
+        await search.fill("World Cup");
+        await page.getByRole("combobox", { name: "Quiz sport" }).selectOption("Football");
+        await page.getByRole("button", { name: "Search", exact: true }).click();
+        await page.getByRole("link", { name: /World Cup Legends/ }).first().waitFor();
+        assert.equal(new URL(page.url()).searchParams.get("sport"), "Football");
+        assert.equal(await page.locator('a[href="/quizzes/super-bowl-history"]').count(), 0);
+        assert.equal(await page.getByRole("alert").filter({ hasText: "unavailable" }).count(), 0);
+      }
+      if (slug === "quiz-detail") {
+        await page.getByRole("link", { name: "Sign in to play" }).waitFor();
+        assert.equal(await page.locator('a[href="/quizzes/european-cup/play"]').count(), 0);
       }
       await page.screenshot({ path: `${dir}/${name}-${colorScheme}-${slug}.png`, fullPage: true });
       const geometry = await page.locator("html").evaluate(element => ({

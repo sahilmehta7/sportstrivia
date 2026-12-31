@@ -10,6 +10,10 @@ const cases = [
   ["/quizzes?sport=Football", ["The European Cup", "World Cup Legends", "Premier League History"], ['a[href="/quizzes/world-cup-legends"]']],
   ["/topics/cricket", ["Cricket", "IPL Finals: The Deciders"], ['a[href="/quizzes/ipl-finals-deciders"]']],
   ["/", ["Sports trivia for real fans"], ['a[href="/quizzes"]']],
+  ["/search", ["Search sports trivia"], ['form[method="get"]', 'input[name="search"]']],
+  ["/quizzes/european-cup", ["The European Cup", "Sign in to play"], ['a[href^="/auth/signin?callbackUrl="]']],
+  ["/quizzes/scheduled-cricket", ["Scheduled Cricket Quiz", "Opens "], ['a[href="/quizzes"]']],
+  ["/search?search=Cricket", ["Matching topics", "Cricket"], ['a[href="/topics/cricket"]']],
   ["/search?search=World%20Cup", ["World Cup Legends"], ['a[href="/quizzes/world-cup-legends"]']],
 ];
 for (const [route, expectedText, selectors] of cases) {
