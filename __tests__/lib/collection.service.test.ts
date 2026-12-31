@@ -157,3 +157,31 @@ describe("collection service hardening", () => {
     spy.mockRestore();
   });
 });
+
+it("uses one playable window for collection counts and previews", async () => {
+  prismaMock.collection.findMany.mockResolvedValueOnce([]);
+  prismaMock.collection.count.mockResolvedValueOnce(0);
+  await listPublishedCollectionsSafe({}, "test");
+  const query = prismaMock.collection.findMany.mock.calls.at(-1)[0];
+  const filter = query.include.quizzes.where;
+  expect(filter.quiz.AND).toEqual(expect.arrayContaining([
+    { OR: [{ startTime: null }, { startTime: { lte: expect.any(Date) } }] },
+    { OR: [{ endTime: null }, { endTime: { gte: expect.any(Date) } }] },
+  ]));
+  expect(query.include._count.select.quizzes).toEqual({ where: filter });
+});
+
+it("recomputes progress for changed membership in one viewer-scoped query", async () => {
+  const now = new Date();
+  prismaMock.userCollectionProgress.findMany.mockResolvedValueOnce(["a", "b"].map(id => ({
+    startedAt: now, lastPlayedAt: now, completedQuizCount: 5,
+    collection: { id, quizzes: [id, "shared"].map(quizId => ({ quizId, quiz: { id: quizId } })) },
+  })));
+  prismaMock.quizAttempt.findMany.mockResolvedValue([{ quizId: "shared" }, { quizId: "a" }]);
+  const rows = await listUserInProgressCollectionsSafe("viewer", "test");
+  expect(rows).toMatchObject([{ collectionId: "b", progress: { completedQuizCount: 1 }, nextQuiz: { id: "b" } }]);
+  expect(prismaMock.quizAttempt.findMany).toHaveBeenCalledTimes(1);
+  expect(prismaMock.quizAttempt.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { userId: "viewer", quizId: { in: ["a", "shared", "b"] }, completedAt: { not: null } },
+  }));
+});

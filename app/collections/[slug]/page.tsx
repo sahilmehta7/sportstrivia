@@ -61,12 +61,18 @@ export default async function CollectionDetailPage({
             <p className="max-w-3xl text-sm text-muted-foreground md:text-base">
               {detail.description || "Curated quiz journey."}
             </p>
-            <StartCollectionButton
-              collectionId={detail.id}
-              collectionSlug={detail.slug}
-              initialNextQuizSlug={detail.progress?.nextQuiz?.slug ?? null}
-              isAuthenticated={Boolean(userId)}
-            />
+            {!detail.quizzes.length ? (
+              <p role="status">No quizzes are open right now.</p>
+            ) : detail.progress && !detail.progress.nextQuiz ? (
+              <p role="status">You’ve completed all available quizzes.</p>
+            ) : (
+              <StartCollectionButton
+                collectionId={detail.id}
+                collectionSlug={detail.slug}
+                initialNextQuizSlug={detail.progress?.nextQuiz?.slug ?? null}
+                isAuthenticated={Boolean(userId)}
+              />
+            )}
           </section>
 
           <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
