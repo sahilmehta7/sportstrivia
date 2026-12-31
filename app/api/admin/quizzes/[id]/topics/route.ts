@@ -110,7 +110,7 @@ export async function POST(
     }
 
     // Create topic configuration
-    const topicConfig = await prisma.quizTopicConfig.create({
+    const topicConfig = await withQuestionPoolWrite(id, tx => tx.quizTopicConfig.create({
       data: {
         quizId: id,
         topicId,
@@ -128,7 +128,7 @@ export async function POST(
           },
         },
       },
-    });
+    }), { membershipChanged: false });
 
     return successResponse(topicConfig, 201);
   } catch (error) {
@@ -164,8 +164,8 @@ export async function PATCH(
     }
 
     // Update configuration
-    const updated = await prisma.quizTopicConfig.update({
-      where: { id: configId },
+    const updated = await withQuestionPoolWrite(id, tx => tx.quizTopicConfig.update({
+      where: { id: configId, quizId: id },
       data: {
         ...(difficulty && { difficulty }),
         ...(questionCount && { questionCount }),
@@ -181,7 +181,7 @@ export async function PATCH(
           },
         },
       },
-    });
+    }), { membershipChanged: false });
 
     return successResponse(updated);
   } catch (error) {
