@@ -4,16 +4,14 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { generateQuizMetaTags } from "@/lib/seo-utils";
-import { formatPlayerCount, formatQuizDuration } from "@/lib/quiz-formatters";
-import { Button } from "@/components/ui/button";
-import { Star, Clock, Trophy, Users, ShieldCheck, ArrowRight, Info } from "lucide-react";
+import { formatQuizDuration } from "@/lib/quiz-formatters";
+import { Star, Clock, Trophy, ListChecks, ShieldCheck } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth-helpers";
 import { getAttemptLimitStatus } from "@/lib/services/attempt-limit.service";
 import { JsonLdScript } from "next-seo";
 import { getCanonicalUrl } from "@/lib/next-seo-config";
-import { cn } from "@/lib/utils";
-import { getGradientText } from "@/lib/showcase-theme";
 import { PageContainer } from "@/components/shared/PageContainer";
+import { StartQuizButton } from "./start-quiz-button";
 import { ShareQuizButton } from "./share-quiz-button";
 import { QuizCommentsSection } from "./QuizCommentsSection";
 import { getCachedQuiz, getCachedQuizStats, getCachedLeaderboard } from "@/lib/quiz-cache";
@@ -144,12 +142,12 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
   // - Stats (reviews/users) -> Cached short term
   // - Leaderboard -> Cached short term
   // - User specific status -> Dynamic (uncached)
+  const now = new Date();
   const [stats, leaderboard, attemptLimitStatus] = await Promise.all([
     getCachedQuizStats(quiz.id),
     getCachedLeaderboard(quiz.id, quiz.recurringType),
     (async () => {
       if (!user || !quiz.maxAttemptsPerUser) return null;
-      const now = new Date();
       return getAttemptLimitStatus(prisma, {
         userId: user.id,
         quiz: {
@@ -162,19 +160,26 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
     })()
   ]);
 
-  const { uniqueUsersCount, recentReviews } = stats;
+  const { recentReviews } = stats;
   const sidebarLeaderboard = leaderboard;
 
   const heroImageUrl = getValidImageUrl(quiz.descriptionImageUrl);
   const topicConfigs = ensureArray(quiz.topicConfigs);
-  const durationLabel = formatQuizDuration(quiz.duration ?? quiz.timePerQuestion);
-  const playersLabel = formatPlayerCount(uniqueUsersCount);
+  const isGrid = quiz.playMode === "GRID_3X3";
+  const poolSize = quiz._count.questionPool;
+  const questionCount = isGrid ? 9 : quiz.questionSelectionMode === "TOPIC_RANDOM"
+    ? topicConfigs.reduce((sum, config) => sum + config.questionCount, 0)
+    : quiz.questionSelectionMode === "POOL_RANDOM" && quiz.questionCount
+      ? Math.min(quiz.questionCount, poolSize)
+      : poolSize;
+  const questionCountLabel = quiz.questionSelectionMode === "TOPIC_RANDOM" && !isGrid
+    ? `Up to ${questionCount}`
+    : String(questionCount);
+  const durationLabel = isGrid ? "Grid" : formatQuizDuration(quiz.timePerQuestion || 60);
   const badgeLabel = (topicConfigs[0] as any)?.topic?.name ?? quiz.sport ?? quiz.difficulty ?? "Quiz";
   const badgeTopicSlug = (topicConfigs[0] as any)?.topic?.slug ?? null;
 
-  const maxAttempts = quiz.maxAttemptsPerUser ?? null;
-  const remainingAttempts = attemptLimitStatus?.remainingBeforeStart ?? maxAttempts;
-  const isLimitReached = attemptLimitStatus?.isLimitReached ?? (quiz.maxAttemptsPerUser != null && (remainingAttempts ?? 0) <= 0);
+  const isLimitReached = attemptLimitStatus?.isLimitReached ?? false;
 
   // 3. Conditional Fetch: Only fetch best attempt if limit is reached (Dynamic)
   let bestAttemptId: string | null = null;
@@ -263,57 +268,51 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
                         {badgeLabel}
                       </div>
                     )}
-                    <div className="flex items-center gap-1.5 text-amber-400">
-                      <Star className="h-4 w-4 fill-current" />
-                      <span className="text-xs font-black tracking-widest">{averageRating.toFixed(1)}</span>
-                      <span className="text-[10px] font-bold text-muted-foreground ml-1">({totalReviews}) LOGS</span>
-                    </div>
+                    {totalReviews > 0 && (
+                      <div className="flex items-center gap-1.5 text-muted-foreground">
+                        <Star className="h-4 w-4 fill-current text-primary" aria-hidden="true" />
+                        <span className="text-sm font-semibold">{averageRating.toFixed(1)}/5</span>
+                        <span className="text-sm">({totalReviews} {totalReviews === 1 ? "review" : "reviews"})</span>
+                      </div>
+                    )}
                   </div>
 
-                  <h1 className={cn(
-                    "text-4xl sm:text-6xl lg:text-8xl font-bold uppercase tracking-tighter leading-[0.9]",
-                    getGradientText("editorial")
-                  )}>
+                  <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight leading-tight">
                     {quiz.title}
                   </h1>
 
-                  <p className="max-w-2xl text-lg text-muted-foreground font-medium leading-relaxed">
-                    {quiz.description || "Blitz through fresh trivia curated for diehard fans. Battle against the clock and climb your league leaderboard."}
-                  </p>
+                  {quiz.description && (
+                    <p className="max-w-2xl text-base text-muted-foreground leading-relaxed sm:text-lg">
+                      {quiz.description}
+                    </p>
+                  )}
 
-                  <div className="grid grid-cols-3 gap-3 pt-4 sm:flex sm:flex-wrap sm:gap-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border/60 bg-card p-4 sm:min-w-[140px] sm:p-6">
                       <Clock className="mb-1 h-4 w-4 text-secondary sm:mb-2 sm:h-5 sm:w-5" />
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">Time</p>
+                      <p className="text-sm text-muted-foreground">{isGrid ? "Play mode" : "Default time per question"}</p>
                       <p className="text-xl font-black tracking-tighter sm:text-2xl">{durationLabel}</p>
                     </div>
                     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border/60 bg-card p-4 sm:min-w-[140px] sm:p-6">
                       <ShieldCheck className="mb-1 h-4 w-4 text-primary sm:mb-2 sm:h-5 sm:w-5" />
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">Tier</p>
+                      <p className="text-sm text-muted-foreground">Difficulty</p>
                       <p className="text-xl font-black tracking-tighter uppercase sm:text-2xl">{quiz.difficulty}</p>
                     </div>
                     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border/60 bg-card p-4 sm:min-w-[140px] sm:p-6">
-                      <Users className="mb-1 h-4 w-4 text-accent sm:mb-2 sm:h-5 sm:w-5" />
-                      <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60">Contenders</p>
-                      <p className="text-xl font-black tracking-tighter sm:text-2xl">{playersLabel}</p>
+                      <ListChecks className="mb-1 h-4 w-4 text-accent sm:mb-2 sm:h-5 sm:w-5" />
+                      <p className="text-sm text-muted-foreground">{isGrid ? "Cells" : "Questions"}</p>
+                      <p className="text-xl font-bold tracking-tight sm:text-2xl">{questionCountLabel}</p>
                     </div>
                   </div>
 
-                  <div className="pt-8 flex flex-wrap gap-4">
-                    {isLimitReached && bestAttemptId ? (
-                      <Link href={`/quizzes/${quiz.slug}/results/${bestAttemptId}`} className="w-full sm:w-auto">
-                        <Button variant="accent" size="xl" className="w-full">VIEW RESULTS</Button>
-                      </Link>
-                    ) : isLimitReached ? (
-                      <Button variant="outline" size="xl" className="w-full sm:w-auto" disabled>LOCKED: LIMIT REACHED</Button>
-                    ) : (
-                      <Link href={`/quizzes/${quiz.slug}/play`} className="w-full sm:w-auto">
-                        <Button variant="athletic" size="xl" className="w-full group">
-                          PLAY QUIZ
-                          <ArrowRight className="ml-3 h-5 w-5 group-hover:translate-x-2 transition-transform" />
-                        </Button>
-                      </Link>
-                    )}
+                  <div className="flex flex-col items-start gap-4 pt-2 sm:flex-row">
+                    <StartQuizButton
+                      quiz={quiz}
+                      isSignedIn={Boolean(user?.id)}
+                      now={now}
+                      attemptLimit={attemptLimitStatus}
+                      bestAttemptId={bestAttemptId}
+                    />
                     <ShareQuizButton title={quiz.title} url={quizUrl} />
                   </div>
                 </div>
@@ -344,6 +343,9 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
                 </div>
 
                 <div className="space-y-3">
+                  {sidebarLeaderboard.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No leaderboard results yet.</p>
+                  )}
                   {sidebarLeaderboard.map((player, idx) => (
                     <div key={idx} className="flex items-center justify-between rounded-md border border-border/60 bg-background p-4">
                       <div className="flex items-center gap-3">
@@ -359,13 +361,6 @@ export default async function QuizDetailPage({ params }: QuizDetailPageProps) {
                 </div>
               </div>
 
-              {/* Additional Info / Security */}
-              <div className="flex items-center gap-4 rounded-md border border-border/60 bg-card p-6 text-muted-foreground">
-                <Info className="h-5 w-5 shrink-0" />
-                <p className="text-[10px] font-black uppercase tracking-widest leading-relaxed">
-                  Secure Quiz Environment. All attempts are verified for fair play and competitive integrity.
-                </p>
-              </div>
             </aside>
           </div>
 

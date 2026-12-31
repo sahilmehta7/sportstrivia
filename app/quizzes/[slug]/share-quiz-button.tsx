@@ -56,12 +56,12 @@ export function ShareQuizButton({ title, url }: ShareQuizButtonProps) {
     return (
         <Button
             variant="outline"
-            size="xl"
+            size="lg"
             className="w-full sm:w-auto"
             onClick={handleShare}
         >
             <Share2 className="mr-3 h-5 w-5" />
-            SHARE
+            Share quiz
         </Button>
     );
 }
