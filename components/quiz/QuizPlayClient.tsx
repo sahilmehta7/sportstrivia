@@ -71,7 +71,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
   const router = useRouter();
   const { toast } = useToast();
   const [status, setStatus] = useState<
-    "loading" | "in-progress" | "error" | "limit-reached" | "redirecting"
+    "loading" | "submission-error" | "in-progress" | "error" | "limit-reached" | "redirecting"
   >("loading");
   const attemptIdRef = useRef<string | null>(null);
   const [quizConfig, setQuizConfig] = useState<QuizConfig>({});
@@ -142,101 +142,59 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
     timeSpent: number;
   }>>([]);
 
-  const completeAttempt = useCallback(
-    async (attemptIdentifier?: string) => {
-      const activeAttemptId = attemptIdentifier ?? attemptIdRef.current;
-      if (!activeAttemptId) return;
-
-      try {
-        const response = await fetch(`/api/attempts/${activeAttemptId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            answers: batchedAnswersRef.current,
-          }),
-        });
-
-        trackEvent("quiz_complete", { quizId, quizTitle, attemptId: activeAttemptId });
-
-        const result = await response.json();
-
-        if (!response.ok) {
-          const message = result.error || "Failed to complete quiz";
-
-          const shouldAttemptFallback = () => {
-            if (response.status === 401 || response.status === 403) {
-              return false;
-            }
-
-            if (
-              response.status === 400 &&
-              typeof result.error === "string" &&
-              result.error.toLowerCase().includes("already completed")
-            ) {
-              return true;
-            }
-
-            return response.status >= 500 || response.status === 409;
-          };
-
-          const tryLoadExistingAttempt = async () => {
-            try {
-              const fallback = await fetch(`/api/attempts/${activeAttemptId}`);
-              const fallbackJson = await fallback.json();
-
-              if (fallback.ok && fallbackJson?.data?.attempt?.id) {
-                const attemptedSlug = fallbackJson.data?.quiz?.slug ?? quizSlug;
-                setFeedback(null);
-                setCurrentQuestion(null);
-                setStatus("redirecting");
-                router.push(`/quizzes/${attemptedSlug}/results/${fallbackJson.data.attempt.id}?fresh=1`);
-                return true;
-              }
-            } catch (fallbackError) {
-              console.error("Failed to load fallback attempt results", fallbackError);
-            }
-
-            return false;
-          };
-
-          if (shouldAttemptFallback() && (await tryLoadExistingAttempt())) {
-            return;
-          }
-
-          throw new Error(message);
+  const submitting = useRef(false);
+  const completeAttempt = useCallback(async () => {
+    const id = attemptIdRef.current;
+    if (!id || submitting.current) return;
+    submitting.current = true;
+    const started = performance.now();
+    const path = `/api/attempts/${id}`;
+    let badges: string[] = [];
+    let recovered = false;
+    let canVerify = true;
+    const submission = new AbortController();
+    const deadline = setTimeout(() => submission.abort(), 30_000);
+    try {
+      const response = await fetch(path, {
+        method: "PATCH",
+        signal: submission.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answers: batchedAnswersRef.current }),
+      });
+      canVerify = response.ok || response.status >= 500 || [400, 409].includes(response.status);
+      const result = await response.json();
+      if (!response.ok || result?.data?.attempt?.id !== id) throw new Error("Unconfirmed result");
+      if (Array.isArray(result.data.awardedBadges)) badges = result.data.awardedBadges;
+    } catch {
+      // A dropped response can follow a successful commit. An open attempt also has an ID.
+      if (canVerify) {
+        try {
+          const check = await fetch(path, { cache: "no-store", signal: submission.signal });
+          const saved = check.ok ? (await check.json())?.data?.attempt : null;
+          recovered = saved?.id === id && Boolean(saved.completedAt);
+        } catch {
+          // Keep the same batch in memory for a manual retry.
         }
-
-        const attemptData = result.data?.attempt;
-        const attemptQuiz = result.data?.quiz;
-
-        if (attemptData?.id) {
-          const destinationSlug = attemptQuiz?.slug ?? quizSlug;
-          setFeedback(null);
-          setCurrentQuestion(null);
-          setStatus("redirecting");
-
-          const awardedBadges = result.data?.awardedBadges;
-          let redirectUrl = `/quizzes/${destinationSlug}/results/${attemptData.id}?fresh=1`;
-          if (Array.isArray(awardedBadges) && awardedBadges.length > 0) {
-            redirectUrl += `&badges=${encodeURIComponent(awardedBadges.join(","))}`;
-          }
-
-          router.push(redirectUrl);
-          return;
-        }
-
-        throw new Error("Missing attempt details after completion");
-      } catch (error: any) {
-        toast({
-          title: "Unable to complete quiz",
-          description: error?.message || "An unexpected error occurred.",
-          variant: "destructive",
-        });
-        setStatus("error");
       }
-    },
-    [quizId, quizTitle, quizSlug, router, toast]
-  );
+      if (!recovered) {
+        submitting.current = false;
+        setStatus("submission-error");
+        return;
+      }
+    } finally {
+      clearTimeout(deadline);
+    }
+
+    setFeedback(null);
+    setCurrentQuestion(null);
+    setStatus("redirecting");
+    const extra = badges.length ? `&badges=${encodeURIComponent(badges.join(","))}` : "";
+    router.push(`/quizzes/${quizSlug}/results/${id}?fresh=1${extra}`);
+    trackEvent("quiz_complete", {
+      quizId, quizTitle, attemptId: id, recovered,
+      confirmation_ms: Math.round(performance.now() - started),
+    });
+  }, [quizId, quizTitle, quizSlug, router]);
 
   const startAttempt = useCallback(async () => {
     setStatus("loading");
@@ -438,17 +396,8 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
           setPendingQuestionId(null);
         }, fromTimer ? 1500 : 550); // Longer delay for timeout so user sees feedback
       } else if (isLastQuestion) {
-        // Last question - submit everything
-        if (ENABLE_NEW_QUIZ_UI) {
-          setIsReviewing(false);
-          startCompletion(async () => {
-            await completeAttempt();
-          });
-        } else {
-          startCompletion(async () => {
-            await completeAttempt();
-          });
-        }
+        setIsReviewing(false);
+        startCompletion(completeAttempt);
         setPendingQuestionId(null);
       } else {
         // Just clear pending state, UI handles the rest (Review Button or similar)
@@ -611,7 +560,7 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
 
   useEffect(() => {
     if (typeof performance !== "undefined" && status === "in-progress" && currentQuestion) {
-      performance.mark(`quiz-question-ready-${currentQuestion.id}`);
+      performance.mark?.(`quiz-question-ready-${currentQuestion.id}`);
     }
   }, [currentQuestion, status]);
 
@@ -681,6 +630,23 @@ export function QuizPlayClient({ quizId, quizTitle, quizSlug, initialAttemptLimi
           <LoadingSpinner size="lg" />
           <p className="text-sm text-muted-foreground">Preparing your quiz…</p>
         </div>
+      </div>
+    );
+  }
+
+  if (status === "submission-error") {
+    return (
+      <div className="mx-auto max-w-lg space-y-5 py-12">
+        <Alert>
+          <AlertTitle>We couldn’t confirm your score</AlertTitle>
+          <AlertDescription>
+            Your answers are still in this tab. Check your connection and retry before
+            refreshing or leaving. Retrying uses the same attempt.
+          </AlertDescription>
+        </Alert>
+        <Button disabled={isCompleting} onClick={() => startCompletion(completeAttempt)}>
+          {isCompleting ? "Submitting…" : "Retry submission"}
+        </Button>
       </div>
     );
   }
