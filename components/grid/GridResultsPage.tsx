@@ -9,7 +9,7 @@ import Link from "next/link";
 import {
     Trophy,
     Share2,
-    RotateCcw,
+    ArrowRight,
     Home,
     CheckCircle2,
     XCircle,
@@ -43,7 +43,7 @@ interface GridResultsPageProps {
         rows: string[];
         cols: string[];
     };
-    answers: GridResultAnswer[];
+    answers: (GridResultAnswer | null)[];
     user: {
         name: string;
         image?: string | null;
@@ -64,19 +64,19 @@ export function GridResultsPage({
     const cols = gridConfig?.cols || [];
 
     // Stats Calculation
-    const correctCount = answers.filter(a => a.isCorrect).length;
+    const correctCount = answers.filter(a => a?.isCorrect).length;
 
     // Rarity Calculation
     const averageRarity = useMemo(() => {
-        const correctAnswers = answers.filter(a => a.isCorrect);
-        if (correctAnswers.length === 0) return 0;
-        const totalRarity = correctAnswers.reduce((sum, a) => sum + (a.gridData?.pickedByPercent || 0), 0);
+        const correctAnswers = answers.filter((a): a is GridResultAnswer => a?.isCorrect === true);
+        if (!correctAnswers.length || correctAnswers.some(a => !a.gridData)) return null;
+        const totalRarity = correctAnswers.reduce((sum, a) => sum + (a.gridData?.pickedByPercent ?? 0), 0);
         return Math.round(totalRarity / correctAnswers.length);
     }, [answers]);
 
     // Insights
     const rarestFind = useMemo(() => {
-        const correct = answers.filter(a => a.isCorrect && a.gridData);
+        const correct = answers.filter((a): a is GridResultAnswer => a?.isCorrect === true && Boolean(a.gridData));
         if (correct.length === 0) return null;
         return correct.reduce((prev, curr) =>
             (prev.gridData!.pickedByPercent < curr.gridData!.pickedByPercent) ? prev : curr
@@ -123,7 +123,7 @@ export function GridResultsPage({
             gridString += "\n";
         }
 
-        const shareText = `IMMACULATE GRID: ${quizTitle}\nScore: ${correctCount}/9\nRarity: ${averageRarity}%\n\n${gridString}\nPlay now: ${window.location.host}/quizzes/${quizSlug}`;
+        const shareText = `IMMACULATE GRID: ${quizTitle}\nScore: ${correctCount}/9\n${averageRarity === null ? "" : `Rarity: ${averageRarity}%\n`}\n${gridString}\nPlay now: ${window.location.host}/quizzes/${quizSlug}`;
 
         try {
             if (navigator.share) {
@@ -167,7 +167,7 @@ export function GridResultsPage({
                         </CardHeader>
                         <CardContent className="p-4 pt-0">
                             <div className="text-3xl font-black text-purple-600 dark:text-purple-400">
-                                {correctCount > 0 ? `${averageRarity}%` : "—"}
+                                {averageRarity === null ? <span className="text-sm font-medium text-muted-foreground">Rarity unavailable</span> : `${averageRarity}%`}
                             </div>
                         </CardContent>
                     </Card>
@@ -212,9 +212,11 @@ export function GridResultsPage({
                                         >
                                             {answer?.isCorrect ? (
                                                 <>
-                                                    <Badge variant="secondary" className="absolute top-1 right-1 text-[9px] px-1 h-3.5 bg-background/80 backdrop-blur-sm">
-                                                        {answer.gridData?.pickedByPercent}%
-                                                    </Badge>
+                                                    {answer.gridData && (
+                                                        <Badge variant="secondary" className="absolute top-1 right-1 text-[9px] px-1 h-3.5 bg-background/80 backdrop-blur-sm">
+                                                            {answer.gridData.pickedByPercent}%
+                                                        </Badge>
+                                                    )}
                                                     <CheckCircle2 className="w-4 h-4 text-emerald-500 mb-1" />
                                                     <span className="text-[10px] md:text-xs font-semibold leading-tight line-clamp-2">
                                                         {answer.textAnswer}
@@ -263,21 +265,20 @@ export function GridResultsPage({
                     <Share2 className="w-4 h-4 mr-2" />
                     Share Result
                 </Button>
-                <Link href={`/quizzes/${quizSlug}/play`} className="flex-1">
-                    <Button variant="outline" className="w-full" size="lg">
-                        <RotateCcw className="w-4 h-4 mr-2" />
-                        Play Again
-                    </Button>
-                </Link>
+                <Button asChild variant="outline" className="flex-1" size="lg">
+                    <Link href={`/quizzes/${quizSlug}`}>
+                        Quiz details <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                </Button>
             </div>
 
             <div className="text-center pt-4">
-                <Link href="/quizzes">
-                    <Button variant="ghost" size="sm" className="text-muted-foreground">
-                        <Home className="w-4 h-4 mr-2" />
-                        Back to Quizzes
-                    </Button>
-                </Link>
+                <Button asChild variant="ghost" size="sm" className="text-muted-foreground">
+                    <Link href="/quizzes">
+                        <Home className="w-4 h-4" aria-hidden="true" />
+                        Browse quizzes
+                    </Link>
+                </Button>
             </div>
         </div>
     );

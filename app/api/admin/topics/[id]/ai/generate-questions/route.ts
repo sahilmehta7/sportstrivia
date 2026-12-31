@@ -66,7 +66,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const finalTaskId = backgroundTask.id;
     after(async () => {
       try {
-        await processAIQuestionsTask(finalTaskId);
+        await processAIQuestionsTask(finalTaskId, backgroundTask.attempt);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("[AI Task] after() callback failed", {

@@ -1,8 +1,9 @@
 import { PageContainer } from "@/components/shared/PageContainer";
 import type { PersonalizedHomePayload, PersonalizedHomeVariant } from "@/types/personalized-home";
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import {
-  getRailEyebrow,
+  getRailReasonLabel,
   getRailTitle,
   PersonalizedContinueCard,
   PersonalizedDailyChallengePanel,
@@ -19,13 +20,8 @@ type AuthenticatedPersonalizedHomeProps = {
 
 export function AuthenticatedPersonalizedHome({ payload, variant }: AuthenticatedPersonalizedHomeProps) {
   return (
-    <main className="relative min-h-screen overflow-hidden pb-24">
-      <div className="pointer-events-none absolute inset-0 -z-10">
-        <div className="absolute -left-24 top-16 h-72 w-72 rounded-full bg-primary/10 blur-3xl motion-safe:animate-pulse-glow motion-reduce:animate-none" />
-        <div className="absolute -right-16 top-1/3 h-80 w-80 rounded-full bg-accent/10 blur-3xl motion-safe:animate-pulse-glow motion-reduce:animate-none" />
-      </div>
-
-      <PageContainer className="space-y-10 pt-6 md:space-y-12 md:pt-12">
+    <main className="min-h-screen pb-24">
+      <PageContainer className="space-y-8 pt-6 md:space-y-10 md:pt-10">
         <PersonalizedHomeHero
           displayName={payload.userSummary.displayName}
           currentStreak={payload.userSummary.currentStreak}
@@ -33,30 +29,35 @@ export function AuthenticatedPersonalizedHome({ payload, variant }: Authenticate
           variant={variant}
         />
 
-        {payload.dailyChallenge ? (
-          <div className="motion-safe:animate-slide-up motion-reduce:animate-none">
-            <PersonalizedDailyChallengePanel challenge={payload.dailyChallenge} />
-          </div>
-        ) : null}
+        <PersonalizedDailyChallengePanel challenge={payload.dailyChallenge} />
+
+        <nav aria-label="Browse by sport">
+          <PersonalizedRailSectionHeader title="Browse by sport" actionHref="/topics" actionLabel="All sports" />
+          {payload.sports.length > 0 && (
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              {payload.sports.map((sport) => (
+                <li key={sport.slug}>
+                  <Link
+                    href={`/topics/${sport.slug}`}
+                    className="surface-public flex min-h-touch items-center justify-between gap-2 px-3 py-3 text-sm font-semibold hover:border-foreground/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    <span className="min-w-0 break-words">{sport.name}</span>
+                    <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </nav>
 
         {payload.continuePlaying.length > 0 ? (
-          <section className="motion-safe:animate-slide-up motion-reduce:animate-none">
+          <section>
             <PersonalizedRailSectionHeader
               title="Recently played"
-              subtitle="Revisit your recent recurring quizzes."
+              subtitle="Completed recurring quizzes from the past week."
             />
 
-            <div className="-mx-4 overflow-x-auto px-4 pb-2 md:hidden">
-              <div className="flex snap-x snap-mandatory gap-4">
-                {payload.continuePlaying.map((item) => (
-                  <div key={item.id} className="w-[82vw] max-w-[340px] shrink-0 snap-start">
-                    <PersonalizedContinueCard item={item} />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="hidden gap-4 md:grid md:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {payload.continuePlaying.map((item) => (
                 <PersonalizedContinueCard key={item.id} item={item} />
               ))}
@@ -64,55 +65,26 @@ export function AuthenticatedPersonalizedHome({ payload, variant }: Authenticate
           </section>
         ) : null}
 
-        <div className="space-y-10 motion-safe:animate-slide-up motion-reduce:animate-none">
-          {payload.rails.map((rail) => (
-            <section key={rail.railId ?? `${rail.kind}:${rail.title}`}>
-              <PersonalizedRailSectionHeader
-                eyebrow={getRailEyebrow(rail)}
-                title={getRailTitle(rail)}
-              />
-
-              <div className="-mx-4 overflow-x-auto px-4 pb-2 md:hidden">
-                <div className="flex snap-x snap-mandatory gap-4">
-                  {rail.items.map((item) => (
-                    <div key={item.quizId} className="w-[82vw] max-w-[340px] shrink-0 snap-start">
-                      <PersonalizedQuizRailCard item={item} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="hidden gap-4 md:grid md:grid-cols-3">
-                {rail.items.map((item) => (
-                  <PersonalizedQuizRailCard
-                    key={item.quizId}
-                    item={item}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+        {payload.rails.map((rail) => (
+          <section key={rail.railId ?? `${rail.kind}:${rail.title}`}>
+            <PersonalizedRailSectionHeader title={getRailTitle(rail)} />
+            <div className="flex gap-3 overflow-x-auto p-1 snap-x snap-proximity sm:grid sm:grid-cols-2 lg:grid-cols-3">
+              {rail.items.map((item) => (
+                <PersonalizedQuizRailCard
+                  key={item.quizId}
+                  item={item}
+                  reasonLabel={rail.kind === "TRENDING_IN_YOUR_SPORTS" ? undefined : getRailReasonLabel(rail, item)}
+                  className="w-[80%] max-w-[340px] shrink-0 snap-start sm:w-auto sm:max-w-none"
+                />
+              ))}
+            </div>
+          </section>
+        ))}
 
         {payload.starterCollections.length > 0 ? (
-          <section className="motion-safe:animate-slide-up motion-reduce:animate-none">
-            <PersonalizedRailSectionHeader
-              eyebrow="Quick Start"
-              title="Starter Collections"
-              subtitle="Curated ramps to help you discover new lanes."
-            />
-
-            <div className="-mx-4 overflow-x-auto px-4 pb-2 md:hidden">
-              <div className="flex snap-x snap-mandatory gap-4">
-                {payload.starterCollections.map((collection) => (
-                  <div key={collection.id} className="w-[82vw] max-w-[340px] snap-start">
-                    <PersonalizedStarterCollectionCard collection={collection} />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="hidden gap-4 md:grid md:grid-cols-3">
+          <section>
+            <PersonalizedRailSectionHeader title="Starter collections" />
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {payload.starterCollections.map((collection) => (
                 <PersonalizedStarterCollectionCard key={collection.id} collection={collection} />
               ))}
@@ -123,9 +95,9 @@ export function AuthenticatedPersonalizedHome({ payload, variant }: Authenticate
         <div className="flex justify-center pt-2">
           <Link
             href="/quizzes"
-            className="inline-flex min-h-touch items-center rounded-none border border-primary/30 px-5 text-xs font-black uppercase tracking-[0.18em] text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            className="inline-flex min-h-touch items-center rounded-none border border-primary/30 px-5 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
           >
-            Browse All Quizzes
+            Browse all quizzes
           </Link>
         </div>
       </PageContainer>

@@ -39,9 +39,9 @@ describe("personalized-home presenters", () => {
     const platformRail = makeRail("TRENDING_IN_YOUR_SPORTS", { trendScope: "PLATFORM" });
     const sportRail = makeRail("TRENDING_IN_YOUR_SPORTS", { trendScope: "SPORT_SCOPED" });
 
-    expect(getRailTitle(platformRail)).toBe("Trending Now");
-    expect(getRailTitle(sportRail)).toBe("Trending in Your Sports");
-    expect(getRailReasonLabel(platformRail, baseItem)).toBe("Trending Now");
+    expect(getRailTitle(platformRail)).toBe("Popular quizzes");
+    expect(getRailTitle(sportRail)).toBe("Popular in your sports");
+    expect(getRailReasonLabel(platformRail, baseItem)).toBe("Popular quizzes");
     expect(getRailReasonLabel(sportRail, baseItem)).toBe("Custom reason");
   });
 });

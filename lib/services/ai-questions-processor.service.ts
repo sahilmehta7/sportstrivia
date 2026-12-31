@@ -77,10 +77,10 @@ ${baseTemplate.substring(0, 1000)}
     return prefix + instructions;
 }
 
-export async function processAIQuestionsTask(taskId: string): Promise<void> {
+export async function processAIQuestionsTask(taskId: string, expectedAttempt?: number): Promise<void> {
     const execution = await getCurrentTaskExecutionContext(taskId);
     const attempt = execution?.attempt;
-    if (!attempt) return;
+    if (!attempt || (expectedAttempt !== undefined && expectedAttempt !== attempt)) return;
 
     try {
         const started = await markBackgroundTaskInProgress(taskId, attempt);

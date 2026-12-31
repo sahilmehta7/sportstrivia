@@ -27,7 +27,7 @@ export function PersonalizedRailSectionHeader({
             {eyebrow}
           </p>
         ) : null}
-        <h2 className={cn("mt-1 text-2xl font-black uppercase tracking-tight", getTextColor("primary"))}>{title}</h2>
+        <h2 className={cn("font-[family-name:var(--font-barlow-condensed)] text-2xl font-bold tracking-tight", getTextColor("primary"))}>{title}</h2>
         {subtitle ? (
           <p className={cn("mt-1 text-sm", getTextColor("secondary"))}>
             {subtitle}
@@ -38,7 +38,7 @@ export function PersonalizedRailSectionHeader({
       {actionHref && actionLabel ? (
         <Link
           href={actionHref}
-          className="inline-flex min-h-touch items-center rounded-none border border-primary/30 px-4 text-xs font-black uppercase tracking-[0.18em] text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="inline-flex min-h-touch items-center rounded-none border border-primary/30 px-4 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           {actionLabel}
         </Link>

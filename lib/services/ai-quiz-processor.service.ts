@@ -31,10 +31,10 @@ interface SourceMaterial {
  * @param taskId - The ID of the background task to process
  * @throws Error if task processing fails
  */
-export async function processAIQuizTask(taskId: string): Promise<void> {
+export async function processAIQuizTask(taskId: string, expectedAttempt?: number): Promise<void> {
   const execution = await getCurrentTaskExecutionContext(taskId);
   const attempt = execution?.attempt;
-  if (!attempt) return;
+  if (!attempt || (expectedAttempt !== undefined && expectedAttempt !== attempt)) return;
 
   try {
     const started = await markBackgroundTaskInProgress(taskId, attempt);

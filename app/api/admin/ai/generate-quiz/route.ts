@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
     // Start processing in background without Inngest
     after(async () => {
       try {
-        await processAIQuizTask(finalTaskId);
+        await processAIQuizTask(finalTaskId, backgroundTask.attempt);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         console.error("[AI Task] after() callback failed", {

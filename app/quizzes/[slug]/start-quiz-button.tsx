@@ -1,33 +1,69 @@
-"use client";
-
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { AttemptLimitCheckResult } from "@/lib/services/attempt-limit.service";
 
 interface StartQuizButtonProps {
-  slug: string;
-  disabled?: boolean;
-  text?: string;
-  attemptId?: string | null;
+  quiz: {
+    slug: string;
+    isPublished: boolean;
+    status: string;
+    startTime: Date | string | null;
+    endTime: Date | string | null;
+  };
+  isSignedIn: boolean;
+  now: Date;
+  attemptLimit: AttemptLimitCheckResult | null;
+  bestAttemptId: string | null;
 }
 
-export function StartQuizButton({ slug, disabled, text = "Start Quiz", attemptId }: StartQuizButtonProps) {
-  const router = useRouter();
+const dateTime = new Intl.DateTimeFormat("en-GB", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
 
-  const handleClick = () => {
-    if (disabled) {
-      return;
-    }
-    
-    if (text === "View Results" && attemptId) {
-      router.push(`/quizzes/${slug}/results/${attemptId}`);
-    } else {
-      router.push(`/quizzes/${slug}/play`);
-    }
-  };
+export function StartQuizButton({ quiz, isSignedIn, now, attemptLimit, bestAttemptId }: StartQuizButtonProps) {
+  const playPath = `/quizzes/${quiz.slug}/play`;
+  let message: string | null = null;
+  let href = playPath;
+  let label = "Play quiz";
+
+  if (!quiz.isPublished || quiz.status !== "PUBLISHED") {
+    message = "This quiz is not published.";
+  } else if (quiz.startTime && new Date(quiz.startTime) > now) {
+    message = `Opens ${dateTime.format(new Date(quiz.startTime))} UTC.`;
+  } else if (quiz.endTime && new Date(quiz.endTime) < now) {
+    message = "This quiz has ended.";
+  } else if (attemptLimit?.isLimitReached) {
+    message = attemptLimit.resetAt
+      ? `You've used all your attempts. Attempts reset ${dateTime.format(new Date(attemptLimit.resetAt))} UTC.`
+      : "You've used all your attempts.";
+  }
+
+  if (message) {
+    href = bestAttemptId ? `/quizzes/${quiz.slug}/results/${bestAttemptId}` : "/quizzes";
+    label = bestAttemptId ? "View best result" : "Browse quizzes";
+  } else if (!isSignedIn) {
+    href = `/auth/signin?callbackUrl=${encodeURIComponent(playPath)}`;
+    label = "Sign in to play";
+  }
 
   return (
-    <Button size="lg" onClick={handleClick} disabled={disabled}>
-      {text}
-    </Button>
+    <div className="space-y-3">
+      <Button asChild variant="athletic" size="lg" className="w-full sm:w-auto">
+        <Link href={href}>
+          {label}
+          <ArrowRight aria-hidden="true" className="h-5 w-5" />
+        </Link>
+      </Button>
+      {message ? (
+        <p className="text-sm text-muted-foreground" role="status">{message}</p>
+      ) : attemptLimit ? (
+        <p className="text-sm text-muted-foreground">
+          {attemptLimit.remainingBeforeStart} of {attemptLimit.max} attempts remaining. Starting uses an attempt.
+        </p>
+      ) : null}
+    </div>
   );
 }

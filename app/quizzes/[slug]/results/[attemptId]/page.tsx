@@ -7,15 +7,13 @@ import { BadgeCelebrationWrapper } from "@/components/quiz/results/BadgeCelebrat
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { CheckCircle2, XCircle, Trophy } from "lucide-react";
-import Image from "next/image";
+import { XCircle, Trophy } from "lucide-react";
 import { ResultsShareButton } from "@/components/quiz/ResultsShareButton";
 import { PointsReward } from "@/components/shared/PointsReward";
 import type { PointsBreakdown } from "@/components/shared/PointsReward.types";
 import { cn } from "@/lib/utils";
 import {
   QuizResultsLayout,
-  QuizResultsCard,
   QuizResultsHeader,
   QuizResultsSummary,
   QuizResultsStatsGrid,
@@ -31,6 +29,7 @@ import { Suspense } from "react";
 import { UserProgressSection, UserProgressSkeleton } from "@/components/quiz/results/UserProgressSection";
 import { ReviewSection, ReviewSectionSkeleton } from "@/components/quiz/results/ReviewSection";
 
+import { AnswerReview } from "@/components/quiz/results/AnswerReview";
 import { GridResultsPage } from "@/components/grid/GridResultsPage";
 
 export const metadata = { robots: { index: false, follow: true, googleBot: { index: false, follow: true } } };
@@ -193,19 +192,17 @@ export default async function QuizResultsPage({
                 score={attempt.score || 0}
                 totalQuestions={9}
                 gridConfig={((attempt.quiz as any).playConfig as any) || { rows: [], cols: [] }}
-                answers={attempt.userAnswers.map((ua: any) => ({
-                  questionId: ua.questionId,
-                  questionText: ua.question.questionText,
-                  isCorrect: ua.isCorrect,
-                  textAnswer: ua.textAnswer,
-                  basePoints: 100,
-                  totalPoints: ua.totalPoints || 0,
-                  gridData: {
-                    rarity: 0, // Should be fetched from DB stats
-                    pickedByPercent: Math.floor(Math.random() * 20) + 1, // Placeholder until stats connected
-                    acceptedAnswers: []
-                  }
-                }))}
+                answers={attempt.selectedQuestionIds.map(questionId => {
+                  const answer = attempt.userAnswers.find(ua => ua.questionId === questionId);
+                  return answer ? {
+                    questionId: answer.questionId,
+                    questionText: answer.question.questionText,
+                    isCorrect: answer.isCorrect,
+                    textAnswer: answer.textAnswer,
+                    basePoints: answer.basePoints,
+                    totalPoints: answer.totalPoints || 0,
+                  } : null;
+                })}
                 user={{
                   name: attempt.user?.name || "Anonymous",
                   image: attempt.user?.image
@@ -247,7 +244,9 @@ export default async function QuizResultsPage({
                 <QuizResultsStatsGrid data={summaryData} className="w-full max-w-4xl" />
 
                 <div className="w-full max-w-4xl">
-                  <PerformanceInsights userAnswers={attempt.userAnswers as any} />
+                  <PerformanceInsights userAnswers={attempt.userAnswers.map(({ id, isCorrect, timeSpent, question }) => ({
+                    id, isCorrect, timeSpent, question: { questionText: question.questionText },
+                  }))} />
                 </div>
               </>
             )}
@@ -285,15 +284,13 @@ export default async function QuizResultsPage({
                       totalPoints={attempt.totalPoints || 0}
                       timeSpent={attempt.totalTimeSpent || 0}
                     >
-                      <span className="w-full">Challenge Friends</span>
+                      <span className="w-full">Share result</span>
                     </ResultsShareButton>
                   }
                   secondaryAction={
-                    <Link href="/quizzes" className="w-full">
-                      <Button variant="outline" size="default" className="w-full">
-                        Browse Quizzes
-                      </Button>
-                    </Link>
+                    <Button asChild variant="outline" size="default" className="w-full">
+                      <Link href="/quizzes">Browse quizzes</Link>
+                    </Button>
                   }
                   extraActions={
                     <Suspense fallback={<ReviewSectionSkeleton />}>
@@ -310,10 +307,10 @@ export default async function QuizResultsPage({
             </div>
           </div>
 
-          <Tabs defaultValue="leaderboard" className="space-y-4">
+          <Tabs defaultValue="answers" className="space-y-4">
             <TabsList className="mx-auto flex w-full max-w-xs justify-center gap-2 rounded-sm border border-border/60 bg-card p-1">
+              <TabsTrigger value="answers">Answer review</TabsTrigger>
               <TabsTrigger value="leaderboard">Leaderboard</TabsTrigger>
-              <TabsTrigger value="answers">Answers</TabsTrigger>
             </TabsList>
 
             <TabsContent value="leaderboard">
@@ -326,110 +323,7 @@ export default async function QuizResultsPage({
             </TabsContent>
 
             <TabsContent value="answers">
-              <QuizResultsCard className="mt-4">
-                <QuizResultsSection
-                  title="Answer Review"
-                  className="space-y-4 p-6"
-                >
-                  {attempt.userAnswers.map((userAnswer, index) => {
-                    const isCorrect = userAnswer.isCorrect && !userAnswer.wasSkipped;
-                    const wasSkipped = userAnswer.wasSkipped;
-                    const correctAnswer = (userAnswer.question as any).answers?.[0];
-
-                    return (
-                      <div
-                        key={userAnswer.id}
-                        className="space-y-2 rounded-md border border-border/60 bg-card p-4"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div
-                            className={cn(
-                              "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white",
-                              isCorrect ? "bg-emerald-500" : wasSkipped ? "bg-amber-500" : "bg-rose-500",
-                            )}
-                          >
-                            {index + 1}
-                          </div>
-                          <div className="flex-1">
-                            <p className="font-medium text-slate-900 dark:text-white">
-                              {userAnswer.question.questionText}
-                            </p>
-
-                            {userAnswer.question.questionImageUrl ? (
-                              <div className="relative mt-2 h-48 w-full max-w-md overflow-hidden rounded-lg">
-                                <Image
-                                  src={userAnswer.question.questionImageUrl}
-                                  alt="Question"
-                                  fill
-                                  className="object-contain"
-                                  sizes="(max-width: 768px) 100vw, 512px"
-                                />
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        <div className="ml-11 space-y-3">
-                          <div className="flex items-center gap-2 text-sm">
-                            <span className="font-medium text-slate-600 dark:text-white/70">Your answer:</span>
-                            {wasSkipped ? (
-                              <Badge variant="outline" className="border-amber-500 text-amber-600">
-                                Skipped
-                              </Badge>
-                            ) : userAnswer.answer ? (
-                              <span>{userAnswer.answer.answerText}</span>
-                            ) : (
-                              <span className="text-slate-500 dark:text-white/50">No answer</span>
-                            )}
-                          </div>
-
-                          <div>
-                            {isCorrect ? (
-                              <Badge variant="outline" className="border-emerald-500 text-emerald-600">
-                                <CheckCircle2 className="mr-1 h-3 w-3" />
-                                Correct
-                              </Badge>
-                            ) : wasSkipped ? (
-                              <Badge variant="outline" className="border-amber-500 text-amber-600">
-                                Skipped
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline" className="border-rose-500 text-rose-600">
-                                <XCircle className="mr-1 h-3 w-3" />
-                                Incorrect
-                              </Badge>
-                            )}
-                          </div>
-
-                          {revealAnswers && correctAnswer && !isCorrect && !wasSkipped ? (
-                            <div className="rounded-md bg-emerald-500/10 p-3">
-                              <p className="mb-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                                Correct answer:
-                              </p>
-                              <p className="text-sm text-slate-900 dark:text-white">{correctAnswer.answerText}</p>
-                            </div>
-                          ) : null}
-
-                          {revealAnswers && userAnswer.question.explanation ? (
-                            <div className="rounded-md bg-slate-100/70 p-3 text-sm text-slate-700 dark:bg-white/10 dark:text-white/80">
-                              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-white/60">
-                                Explanation
-                              </p>
-                              <p>{userAnswer.question.explanation}</p>
-                            </div>
-                          ) : null}
-
-                          {userAnswer.totalPoints ? (
-                            <div className="text-xs text-slate-500 dark:text-white/60">
-                              +{userAnswer.totalPoints} points
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </QuizResultsSection>
-              </QuizResultsCard>
+              <AnswerReview answers={attempt.userAnswers} revealAnswers={revealAnswers} />
             </TabsContent>
           </Tabs>
         </EntranceAnimation>

@@ -37,7 +37,7 @@ export async function processNextMcpGeneration() {
     }
     const brief = briefSchema.parse(next.brief);
     const task = await createBackgroundTask({ type: "AI_QUIZ_GENERATION", label: "MCP quiz generation", input: brief });
-    await processAIQuizTask(task.id);
+    await processAIQuizTask(task.id, task.attempt);
     const generated = await prisma.adminBackgroundTask.findUnique({
       where: { id: task.id }, select: { status: true, result: true },
     });

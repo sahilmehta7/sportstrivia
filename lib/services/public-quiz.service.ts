@@ -147,6 +147,53 @@ export async function getPublicQuizList(
   };
 }
 
+export interface PublicQuizSportRail {
+  sport: string;
+  total: number;
+  items: PublicQuizListItem[];
+}
+
+export const PUBLIC_SPORT_RAIL_SIZE = 12;
+
+/** Fetch counts and a bounded card preview for each represented sport. */
+export async function getPublicQuizSportRails(now = new Date()): Promise<PublicQuizSportRail[]> {
+  const where = buildPublicQuizWhereClause({}, now);
+  const counts = await prisma.quiz.groupBy({
+    by: ["sport"],
+    where,
+    _count: { _all: true },
+  });
+  const groups = new Map<string, { labels: (string | null)[]; total: number }>();
+  for (const row of counts) {
+    const sport = normalizeSportLabel(row.sport);
+    const group = groups.get(sport) ?? { labels: [], total: 0 };
+    group.labels.push(row.sport);
+    group.total += row._count._all;
+    groups.set(sport, group);
+  }
+  const rails: PublicQuizSportRail[] = [];
+  const entries = Array.from(groups.entries()).sort(([a], [b]) =>
+    a === "Mixed" ? 1 : b === "Mixed" ? -1 : a.localeCompare(b)
+  );
+  // Bound query concurrency as the catalogue grows.
+  for (let i = 0; i < entries.length; i += 4) {
+    rails.push(...await Promise.all(entries.slice(i, i + 4).map(async ([sport, group]) => {
+      const labels = group.labels.filter((label): label is string => label !== null);
+      const sportConditions: Prisma.QuizWhereInput[] = [];
+      if (labels.length) sportConditions.push({ sport: { in: labels } });
+      if (group.labels.includes(null)) sportConditions.push({ sport: null });
+      const items = await prisma.quiz.findMany({
+        where: { AND: [where, { OR: sportConditions }] },
+        orderBy: buildQuizOrderBy("createdAt", "desc"),
+        take: PUBLIC_SPORT_RAIL_SIZE,
+        select: publicQuizCardSelect,
+      });
+      return { sport, total: group.total, items };
+    })));
+  }
+  return rails;
+}
+
 export interface QuizFilterOptions {
   sports: string[];
   difficulties: Difficulty[];

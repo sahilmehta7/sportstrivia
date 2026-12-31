@@ -1,17 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BackgroundTaskStatus, BackgroundTaskType, AdminBackgroundTask } from "@prisma/client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { RefreshCw, Play, XCircle } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { retryTask, cancelTask } from "./actions";
+import { isRetryableBackgroundTask, isCancellableBackgroundTask } from "@/lib/admin/background-task-policy";
 
-// Re-using helper functions logic (copied/adapted for client)
 function formatTaskType(type: BackgroundTaskType): string {
     switch (type) {
         case BackgroundTaskType.AI_QUIZ_GENERATION:
@@ -59,37 +59,44 @@ interface AdminAiTasksClientProps {
 
 export function AdminAiTasksClient({ initialTasks }: AdminAiTasksClientProps) {
     const router = useRouter();
-    const [tasks, setTasks] = useState(initialTasks);
-    const [isRefreshing, setIsRefreshing] = useState(false);
+    const tasks = initialTasks;
+    const [isRefreshing, startRefresh] = useTransition();
+    const [pendingTask, setPendingTask] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState<{ kind: "success" | "error"; message: string } | null>(null);
+    const hasActiveTasks = tasks.some(task => task.status === "PENDING" || task.status === "IN_PROGRESS");
 
-    // Sync state with props just in case parent passed new data (Next.js server action refresh)
     useEffect(() => {
-        setTasks(initialTasks);
-    }, [initialTasks]);
+        if (!hasActiveTasks) return;
+        const interval = setInterval(() => {
+            if (document.visibilityState === "visible") router.refresh();
+        }, 5000);
+        return () => clearInterval(interval);
+    }, [hasActiveTasks, router]);
 
-    const handleRefresh = async () => {
-        setIsRefreshing(true);
-        router.refresh(); // Triggers server re-render
-        setTimeout(() => setIsRefreshing(false), 1000); // UI feedback delay
-    };
-
-    // Auto-refresh if there are pending/in-progress tasks
-    useEffect(() => {
-        const hasActiveTasks = tasks.some((t) =>
-            t.status === BackgroundTaskStatus.IN_PROGRESS ||
-            t.status === BackgroundTaskStatus.PENDING
-        );
-
-        if (hasActiveTasks) {
-            const interval = setInterval(() => {
-                router.refresh();
-            }, 5000);
-            return () => clearInterval(interval);
+    async function runTaskAction(task: AdminBackgroundTask, action: "retry" | "cancel") {
+        if (pendingTask) return;
+        setPendingTask(task.id);
+        setFeedback(null);
+        try {
+            const result = await (action === "retry"
+                ? retryTask(task.id, task.attempt)
+                : cancelTask(task.id, task.attempt));
+            setFeedback({
+                kind: "success",
+                message: action === "retry"
+                    ? `${task.label}: retry queued (attempt ${result.attempt}).`
+                    : `${task.label}: task cancelled.`,
+            });
+        } catch {
+            setFeedback({
+                kind: "error",
+                message: `Could not ${action} ${task.label}. The task may have changed; refresh and check its status.`,
+            });
+        } finally {
+            setPendingTask(null);
+            startRefresh(() => router.refresh());
         }
-    }, [tasks, router]);
-
-    // TODO: Add Restart/Cancel actions here communicating with a Server Action
-    // For now, these buttons will just be placeholders or link to detail view logic
+    }
 
     return (
         <Card>
@@ -98,13 +105,14 @@ export function AdminAiTasksClient({ initialTasks }: AdminAiTasksClientProps) {
                     <Button
                         variant="ghost"
                         size="sm"
-                        onClick={handleRefresh}
+                        onClick={() => startRefresh(() => router.refresh())}
                         disabled={isRefreshing}
                     >
                         <RefreshCw className={cn("h-4 w-4 mr-2", isRefreshing && "animate-spin")} />
                         Refresh
                     </Button>
                 </div>
+                {feedback && <p role={feedback.kind === "error" ? "alert" : "status"} className={cn("px-4 pb-3 text-sm", feedback.kind === "error" && "text-destructive")}>{feedback.message}</p>}
                 <div className="overflow-x-auto">
                     <table className="min-w-full divide-y divide-border/60 text-sm">
                         <thead className="bg-muted/40">
@@ -145,37 +153,34 @@ export function AdminAiTasksClient({ initialTasks }: AdminAiTasksClientProps) {
                                         </div>
                                     </td>
                                     <td className="px-4 py-3">
-                                        {/* Simplified date logic for client */}
                                         <span>Updated {new Date(task.updatedAt).toLocaleTimeString()}</span>
                                     </td>
-                                    <td className="px-4 py-3 flex gap-2">
-                                        <Link href={`/admin/ai-tasks/${task.id}`}>
-                                            <Button size="sm" variant="outline" title="Details">
-                                                Details
+                                    <td className="px-4 py-3">
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button size="sm" variant="outline" asChild>
+                                                <Link href={`/admin/ai-tasks/${task.id}`}>Details</Link>
                                             </Button>
-                                        </Link>
-
-                                        {(task.status === "FAILED" || task.status === "CANCELLED") && (
-                                            <Button
-                                                size="sm"
-                                                variant="outline"
-                                                onClick={() => retryTask(task.id)}
-                                                title="Retry Task"
-                                            >
-                                                <Play className="h-4 w-4" />
-                                            </Button>
-                                        )}
-
-                                        {(task.status === "PENDING" || task.status === "IN_PROGRESS") && (
-                                            <Button
-                                                size="sm"
-                                                variant="destructive"
-                                                onClick={() => cancelTask(task.id)}
-                                                title="Cancel Task"
-                                            >
-                                                <XCircle className="h-4 w-4" />
-                                            </Button>
-                                        )}
+                                            {isRetryableBackgroundTask(task) && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="outline"
+                                                    onClick={() => void runTaskAction(task, "retry")}
+                                                    disabled={pendingTask !== null || isRefreshing}
+                                                >
+                                                    {pendingTask === task.id ? "Retrying…" : "Retry"}
+                                                </Button>
+                                            )}
+                                            {isCancellableBackgroundTask(task) && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="destructive"
+                                                    onClick={() => void runTaskAction(task, "cancel")}
+                                                    disabled={pendingTask !== null || isRefreshing}
+                                                >
+                                                    {pendingTask === task.id ? "Cancelling…" : "Cancel task"}
+                                                </Button>
+                                            )}
+                                        </div>
                                     </td>
                                 </tr>
                             ))}

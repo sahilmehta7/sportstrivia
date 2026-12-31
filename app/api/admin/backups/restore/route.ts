@@ -162,6 +162,7 @@ export async function POST(request: NextRequest) {
           taskId: queueResult.taskId,
           uploadSessionId: body.uploadSessionId,
           actorId: admin.id,
+          attempt: queueResult.attempt,
         });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);

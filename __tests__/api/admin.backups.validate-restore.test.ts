@@ -156,6 +156,7 @@ describe("backup validate/restore routes", () => {
       taskId: "task_1",
       uploadSessionId: "session_1",
       actorId: "admin_1",
+      attempt: 1,
     });
   });
 

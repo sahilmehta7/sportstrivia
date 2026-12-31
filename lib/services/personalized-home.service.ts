@@ -8,9 +8,10 @@ import {
 } from "@/lib/feature-flags";
 import { listPublishedCollectionsSafe } from "@/lib/services/collection.service";
 import { getInterestProfileForUser } from "@/lib/services/interest-profile.service";
-import { getDescendantTopicIdsForMultiple } from "@/lib/services/topic.service";
+import { getDescendantTopicIdsForMultiple, getRootTopics } from "@/lib/services/topic.service";
+import { getSportFilterAliases, normalizeSportLabel } from "@/lib/sport-identity";
 import { getMaxGuesses, getGameTypeDisplayName, getISTDateString } from "@/lib/utils/daily-game-logic";
-import { getTodaysGame } from "@/lib/services/daily-game.service";
+import { getGameByDate } from "@/lib/services/daily-game.service";
 import type {
   PersonalizedHomePayload,
   PersonalizedHomeQuizItem,
@@ -469,15 +470,15 @@ async function getRecentRecurringHistory(userId: string, now: Date) {
     }));
 }
 
-async function getDailyChallenge(userId: string) {
-  const game = await getTodaysGame(userId);
+async function getDailyChallenge(userId: string, now: Date) {
+  const game = await getGameByDate(getISTDateString(now), userId);
   if (!game) return null;
 
   const maxGuesses = getMaxGuesses(game.gameType);
   const isCompleted = !!(game.userAttempt?.solved || (game.userAttempt?.guessCount ?? 0) >= maxGuesses);
 
   const startDate = new Date("2026-01-26");
-  const today = new Date(getISTDateString());
+  const today = new Date(game.date);
   const gameNumber = Math.floor((today.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)) + 1;
 
   return {
@@ -490,6 +491,15 @@ async function getDailyChallenge(userId: string) {
     guessCount: game.userAttempt?.guessCount ?? undefined,
     maxGuesses,
   };
+}
+
+async function getSports() {
+  const topics = await getRootTopics();
+  return topics
+    .filter((topic) => topic.slug !== "general" && topic._count.quizTopicConfigs > 0)
+    .sort((a, b) => b._count.quizTopicConfigs - a._count.quizTopicConfigs || a.name.localeCompare(b.name))
+    .slice(0, 6)
+    .map((topic) => ({ slug: topic.slug, name: normalizeSportLabel(topic.name) }));
 }
 
 async function getStarterCollections() {
@@ -609,13 +619,12 @@ async function getRecentPlayStyleSignals(userId: string, limit = 20): Promise<Pl
   }));
 }
 
-async function getQuizCandidatesByTopicIds(userId: string, topicIds: string[], limit = 24): Promise<QuizCandidate[]> {
+async function getQuizCandidatesByTopicIds(userId: string, topicIds: string[], now: Date, limit = 24): Promise<QuizCandidate[]> {
   if (topicIds.length === 0) return [];
 
   return prisma.quiz.findMany({
     where: {
-      isPublished: true,
-      status: "PUBLISHED",
+      ...buildPublicQuizWhereClause({}, now),
       topicConfigs: {
         some: {
           topicId: { in: topicIds },
@@ -656,14 +665,13 @@ async function getQuizCandidatesByTopicIds(userId: string, topicIds: string[], l
   });
 }
 
-async function getQuizCandidatesBySports(userId: string, sports: string[], limit = 24): Promise<QuizCandidate[]> {
+async function getQuizCandidatesBySports(userId: string, sports: string[], now: Date, limit = 24): Promise<QuizCandidate[]> {
   if (sports.length === 0) return [];
 
   return prisma.quiz.findMany({
     where: {
-      isPublished: true,
-      status: "PUBLISHED",
-      sport: { in: sports },
+      ...buildPublicQuizWhereClause({}, now),
+      sport: { in: sports.flatMap(getSportFilterAliases), mode: "insensitive" },
       attempts: {
         none: {
           userId,
@@ -731,6 +739,7 @@ async function getAttemptedTopicIds(userId: string): Promise<Set<string>> {
 async function getTrendingCandidates(
   userId: string,
   preferredSports: string[],
+  now: Date,
   options?: { limit?: number; forcePlatform?: boolean }
 ): Promise<TrendingCandidateResult> {
   const limit = options?.limit ?? 24;
@@ -738,8 +747,7 @@ async function getTrendingCandidates(
   const sportScoped = shouldUseSportScopedTrending(preferredSports, forcePlatform);
 
   const whereBase = {
-    isPublished: true,
-    status: "PUBLISHED" as const,
+    ...buildPublicQuizWhereClause({}, now),
     attempts: {
       none: {
         userId,
@@ -752,7 +760,7 @@ async function getTrendingCandidates(
     prisma.quiz.findMany({
       where: {
         ...whereBase,
-        ...(sportFilter ? { sport: { in: sportFilter } } : {}),
+        ...(sportFilter ? { sport: { in: sportFilter.flatMap(getSportFilterAliases), mode: "insensitive" } } : {}),
       },
       orderBy: [
         { attempts: { _count: "desc" } },
@@ -843,8 +851,10 @@ function finalizeRail(
   trendScope?: PersonalizedHomeTrendScope,
   railId?: string
 ): PersonalizedHomeRail | null {
-  const uniqueItems = dedupeQuizItems(items, dedupeSet).slice(0, MAX_RAIL_ITEMS);
-  if (uniqueItems.length === 0) return null;
+  const uniqueItems = dedupeQuizItems(items, new Set(dedupeSet)).slice(0, MAX_RAIL_ITEMS);
+  const minimum = kind === "TRENDING_IN_YOUR_SPORTS" ? 1 : MIN_ITEMS_FOR_PERSONALIZED_RAIL;
+  if (uniqueItems.length < minimum) return null;
+  for (const item of uniqueItems) dedupeSet.add(item.quizId);
   return {
     kind,
     ...(railId ? { railId } : {}),
@@ -860,13 +870,13 @@ export function getTrendingRailPresentation(scope: PersonalizedHomeTrendScope): 
 } {
   if (scope === "SPORT_SCOPED") {
     return {
-      title: "Trending in Your Sports",
+      title: "Popular in your sports",
       sourceKind: "TRENDING_SPORT",
     };
   }
 
   return {
-    title: "Trending Now",
+    title: "Popular quizzes",
     sourceKind: "TRENDING_PLATFORM",
   };
 }
@@ -898,7 +908,7 @@ export function buildRailOrder(
 }
 
 export async function getPersonalizedHomePayload(userId: string, now = new Date()): Promise<PersonalizedHomePayload> {
-  const [user, profile, continuePlaying, dailyChallenge, recentPlayStyleSignals] = await Promise.all([
+  const [user, profile, continuePlaying, dailyChallenge, recentPlayStyleSignals, sports] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -906,17 +916,27 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
         name: true,
         currentStreak: true,
         longestStreak: true,
+        lastActiveDate: true,
       },
     }),
     getInterestProfileForUser(userId),
     getRecentRecurringHistory(userId, now),
-    getDailyChallenge(userId),
+    getDailyChallenge(userId, now),
     getRecentPlayStyleSignals(userId),
+    getSports(),
   ]);
 
   if (!user) {
     throw new Error("User not found");
   }
+
+  // Match the quiz completion streak's calendar-day policy without rewriting stored stats.
+  const yesterday = new Date(now);
+  yesterday.setHours(0, 0, 0, 0);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const currentStreak = user.lastActiveDate && user.lastActiveDate >= yesterday && user.lastActiveDate <= now
+    ? user.currentStreak
+    : 0;
 
   const dedupeSet = new Set<string>();
   const railEligibility = createInitialRailEligibility();
@@ -1031,7 +1051,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   ];
 
   if (effectiveExpandedTopicIds.length > 0) {
-    let becauseCandidates = await getQuizCandidatesByTopicIds(userId, effectiveExpandedTopicIds, 28);
+    let becauseCandidates = await getQuizCandidatesByTopicIds(userId, effectiveExpandedTopicIds, now, 28);
     becauseCandidates = rankCandidatesWithPlayStyleBoost(becauseCandidates, playStyleProfile);
 
     if (becauseCandidates.length > 0) {
@@ -1065,7 +1085,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   }
 
   if (followTopicIds.length > 0) {
-    let followCandidates = await getQuizCandidatesByTopicIds(userId, followTopicIds, 28);
+    let followCandidates = await getQuizCandidatesByTopicIds(userId, followTopicIds, now, 28);
     followCandidates = rankCandidatesWithPlayStyleBoost(followCandidates, playStyleProfile);
 
     if (followCandidates.length > 0) {
@@ -1087,7 +1107,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
 
   if (followExpandedTopicIds.length > 0) {
     const directFollowSet = new Set(followTopicIds);
-    let relatedCandidates = await getQuizCandidatesByTopicIds(userId, followExpandedTopicIds, 28);
+    let relatedCandidates = await getQuizCandidatesByTopicIds(userId, followExpandedTopicIds, now, 28);
     relatedCandidates = relatedCandidates.filter((quiz) =>
       !quiz.topicConfigs.some((config) => directFollowSet.has(config.topic.id))
     );
@@ -1120,7 +1140,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   }
 
   if (teamExpandedTopicIds.length > 0) {
-    let teamCandidates = await getQuizCandidatesByTopicIds(userId, teamExpandedTopicIds, 28);
+    let teamCandidates = await getQuizCandidatesByTopicIds(userId, teamExpandedTopicIds, now, 28);
     teamCandidates = rankCandidatesWithPlayStyleBoost(teamCandidates, playStyleProfile);
     if (teamCandidates.length > 0) {
       const teamItems = buildSeedAttributedItems({
@@ -1149,7 +1169,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   }
 
   if (athleteExpandedTopicIds.length > 0) {
-    let athleteCandidates = await getQuizCandidatesByTopicIds(userId, athleteExpandedTopicIds, 28);
+    let athleteCandidates = await getQuizCandidatesByTopicIds(userId, athleteExpandedTopicIds, now, 28);
     athleteCandidates = rankCandidatesWithPlayStyleBoost(athleteCandidates, playStyleProfile);
     if (athleteCandidates.length > 0) {
       const athleteItems = buildSeedAttributedItems({
@@ -1182,7 +1202,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
     let hadTopSportCandidates = false;
     for (const sportName of topSports) {
       if (topSportRails.length >= MAX_TOP_SPORT_RAILS) break;
-      let sportCandidates = await getQuizCandidatesBySports(userId, [sportName], 28);
+      let sportCandidates = await getQuizCandidatesBySports(userId, [sportName], now, 28);
       sportCandidates = rankCandidatesWithPlayStyleBoost(sportCandidates, playStyleProfile);
       if (sportCandidates.length === 0) {
         continue;
@@ -1219,7 +1239,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   }
 
   if (effectiveExpandedTopicIds.length > 0) {
-    let freshCandidates = await getQuizCandidatesByTopicIds(userId, effectiveExpandedTopicIds, 28);
+    let freshCandidates = await getQuizCandidatesByTopicIds(userId, effectiveExpandedTopicIds, now, 28);
     freshCandidates = rankCandidatesWithPlayStyleBoost(freshCandidates, playStyleProfile);
     if (freshCandidates.length > 0) {
       const freshItems = freshCandidates.map((quiz) =>
@@ -1241,7 +1261,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
 
   if (topSportExpandedTopicIds.length > 0 && topSports.length > 0) {
     const attemptedTopicIds = await getAttemptedTopicIds(userId);
-    let unexploredCandidates = await getQuizCandidatesByTopicIds(userId, topSportExpandedTopicIds, 36);
+    let unexploredCandidates = await getQuizCandidatesByTopicIds(userId, topSportExpandedTopicIds, now, 36);
     unexploredCandidates = unexploredCandidates.filter(
       (quiz) => !quiz.topicConfigs.some((config) => attemptedTopicIds.has(config.topic.id))
     );
@@ -1273,7 +1293,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
   const hasPersonalizedRails = primaryPersonalizedKinds.some((kind) => Boolean(railsByKind[kind]));
 
   if (!hasPersonalizedRails && onboardingExpandedTopicIds.length > 0) {
-    let onboardingCandidates = await getQuizCandidatesByTopicIds(userId, onboardingExpandedTopicIds, 28);
+    let onboardingCandidates = await getQuizCandidatesByTopicIds(userId, onboardingExpandedTopicIds, now, 28);
     onboardingCandidates = rankCandidatesWithPlayStyleBoost(onboardingCandidates, playStyleProfile);
     if (onboardingCandidates.length > 0) {
       const onboardingItems = onboardingCandidates.map((quiz) =>
@@ -1295,7 +1315,7 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
     markRailSuppressed(railEligibility, "ONBOARDING_PICKS", "NO_SEEDS");
   }
 
-  const trending = await getTrendingCandidates(userId, topSports, {
+  const trending = await getTrendingCandidates(userId, topSports, now, {
     limit: 32,
     forcePlatform: !hasPersonalizedRails,
   });
@@ -1304,8 +1324,8 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
 
   const trendingItems = rankedTrendingCandidates.map((quiz) => {
     const reasonLabel = trending.trendScope === "SPORT_SCOPED" && quiz.sport
-      ? `Trending in ${quiz.sport}`
-      : "Trending now";
+      ? `Popular in ${normalizeSportLabel(quiz.sport)}`
+      : "Popular quizzes";
 
     return toQuizItem(
       quiz,
@@ -1361,11 +1381,12 @@ export async function getPersonalizedHomePayload(userId: string, now = new Date(
     userSummary: {
       userId: user.id,
       displayName: user.name ?? "Player",
-      currentStreak: user.currentStreak,
+      currentStreak,
       longestStreak: user.longestStreak,
     },
     continuePlaying,
     dailyChallenge,
+    sports,
     rails,
     starterCollections,
   };

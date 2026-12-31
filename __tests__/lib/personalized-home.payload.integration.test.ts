@@ -11,6 +11,7 @@ jest.mock("@/lib/services/collection.service", () => ({
 
 jest.mock("@/lib/services/daily-game.service", () => ({
   getTodaysGame: jest.fn(async () => null),
+  getGameByDate: jest.fn(async () => null),
 }));
 
 jest.mock("@/lib/services/interest-profile.service", () => ({
@@ -19,6 +20,7 @@ jest.mock("@/lib/services/interest-profile.service", () => ({
 
 jest.mock("@/lib/services/topic.service", () => ({
   getDescendantTopicIdsForMultiple: jest.fn(),
+  getRootTopics: jest.fn(),
 }));
 
 jest.mock("@/lib/db", () => ({
@@ -31,8 +33,9 @@ jest.mock("@/lib/db", () => ({
 }));
 
 import { prisma } from "@/lib/db";
+import { getGameByDate } from "@/lib/services/daily-game.service";
 import { getInterestProfileForUser } from "@/lib/services/interest-profile.service";
-import { getDescendantTopicIdsForMultiple } from "@/lib/services/topic.service";
+import { getDescendantTopicIdsForMultiple, getRootTopics } from "@/lib/services/topic.service";
 import { getPersonalizedHomePayload } from "@/lib/services/personalized-home.service";
 
 type MockQuiz = {
@@ -100,6 +103,90 @@ describe("personalized home payload integration", () => {
     (prisma.user.findUnique as jest.Mock).mockResolvedValue(mockUser);
     (prisma.quizAttempt.findMany as jest.Mock).mockResolvedValue([]);
     (prisma.topic.findMany as jest.Mock).mockResolvedValue([]);
+    (getRootTopics as jest.Mock).mockResolvedValue([]);
+    (getGameByDate as jest.Mock).mockResolvedValue(null);
+  });
+
+  it("uses the current IST puzzle and its persisted progress without exposing its answer", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile());
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue([]);
+    (getGameByDate as jest.Mock).mockResolvedValue({
+      id: "daily-1", date: "2026-01-27", gameType: "WORD",
+      targetValue: "SECRET", userAttempt: { solved: false, guessCount: 2 },
+    });
+
+    const payload = await getPersonalizedHomePayload(mockUserId, new Date("2026-01-26T20:00:00Z"));
+    expect(getGameByDate).toHaveBeenCalledWith("2026-01-27", mockUserId);
+    expect(payload.dailyChallenge).toMatchObject({ gameNumber: 2, guessCount: 2, isCompleted: false, solved: false });
+    expect(JSON.stringify(payload)).not.toContain("SECRET");
+  });
+
+  it("does not report a stale saved streak as current", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile());
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue([]);
+    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
+      ...mockUser, currentStreak: 4, longestStreak: 9,
+      lastActiveDate: new Date("2026-03-29T12:00:00Z"),
+    });
+
+    const payload = await getPersonalizedHomePayload(mockUserId, new Date("2026-04-04T12:00:00Z"));
+    expect(payload.userSummary.currentStreak).toBe(0);
+    expect(payload.userSummary.longestStreak).toBe(9);
+  });
+
+  it("does not recommend quizzes outside the current public play window", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile());
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    const now = new Date("2026-04-04T12:00:00Z");
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue([]);
+
+    await getPersonalizedHomePayload(mockUserId, now);
+
+    expect(prisma.quiz.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        isPublished: true,
+        status: "PUBLISHED",
+        AND: expect.arrayContaining([
+          { OR: [{ startTime: null }, { startTime: { lte: now } }] },
+          { OR: [{ endTime: null }, { endTime: { gte: now } }] },
+        ]),
+      }),
+    }));
+  });
+
+  it("keeps an available quiz in fallback recommendations when an interest rail has too few matches", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile({
+      explicit: [
+        { topicId: "cricket", slug: "cricket", name: "Cricket", schemaType: "SPORT", source: "PROFILE", score: 95 },
+      ],
+    }));
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue(buildQuizRows([
+      { id: "only-quiz", slug: "only-quiz", title: "Only Quiz", topicIds: ["cricket"] },
+    ]));
+
+    const payload = await getPersonalizedHomePayload(mockUserId);
+    expect(payload.rails.flatMap((rail) => rail.items.map((item) => item.quizId))).toEqual(["only-quiz"]);
+  });
+
+  it("exposes populated sport hubs, retaining their real topic URLs and avoiding the mixed category", async () => {
+    (getInterestProfileForUser as jest.Mock).mockResolvedValue(makeProfile());
+    (getDescendantTopicIdsForMultiple as jest.Mock).mockResolvedValue(new Map());
+    (prisma.quiz.findMany as jest.Mock).mockResolvedValue([]);
+    (getRootTopics as jest.Mock).mockResolvedValue([
+      { slug: "general", name: "General", _count: { quizTopicConfigs: 10 } },
+      { slug: "soccer", name: "Soccer", _count: { quizTopicConfigs: 5 } },
+      { slug: "cricket", name: "Cricket", _count: { quizTopicConfigs: 7 } },
+      { slug: "tennis", name: "Tennis", _count: { quizTopicConfigs: 0 } },
+    ]);
+
+    const payload = await getPersonalizedHomePayload(mockUserId);
+    expect(payload.sports).toEqual([
+      { slug: "cricket", name: "Cricket" },
+      { slug: "soccer", name: "Football" },
+    ]);
   });
 
   it("returns only recent completed recurring history using the supplied clock", async () => {
@@ -365,7 +452,7 @@ describe("personalized home payload integration", () => {
     }) => {
       const sports = args.where?.sport?.in ?? [];
       if (sports.length === 1 && (sports[0] === "Cricket" || sports[0] === "Tennis")) return overlapRows;
-      if (sports.length === 1 && sports[0] === "Football") return footballRows;
+      if (sports.includes("Football") && sports.includes("Soccer") && !sports.includes("Cricket")) return footballRows;
       if (sports.length >= 1) return overlapRows;
       return [];
     });

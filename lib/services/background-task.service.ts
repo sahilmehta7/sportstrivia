@@ -3,8 +3,9 @@ import {
   AdminBackgroundTask,
   BackgroundTaskStatus,
   BackgroundTaskType,
+  Prisma,
 } from "@prisma/client";
-import { NotFoundError, ServiceUnavailableError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ServiceUnavailableError } from "@/lib/errors";
 
 type BackgroundTaskDbClient = {
   adminBackgroundTask: {
@@ -258,7 +259,7 @@ export async function markBackgroundTaskInProgress(
   id: string,
   attempt?: number
 ): Promise<AdminBackgroundTask | null> {
-  return guardedUpdateTask(
+  const claimed = await guardedUpdateTask(
     id,
     {
       status: BackgroundTaskStatus.IN_PROGRESS,
@@ -268,9 +269,11 @@ export async function markBackgroundTaskInProgress(
     },
     {
       attempt,
-      allowedStatuses: [BackgroundTaskStatus.PENDING, BackgroundTaskStatus.IN_PROGRESS],
+      allowedStatuses: [BackgroundTaskStatus.PENDING],
     }
   );
+  return claimed?.status === BackgroundTaskStatus.IN_PROGRESS &&
+    (attempt === undefined || claimed.attempt === attempt) ? claimed : null;
 }
 
 export async function markBackgroundTaskCompleted(
@@ -359,10 +362,15 @@ export async function cancelBackgroundTask(
 }
 
 export async function restartBackgroundTask(
-  id: string
+  id: string,
+  expectedAttempt: number
 ): Promise<AdminBackgroundTask> {
-  await prisma.adminBackgroundTask.update({
-    where: { id },
+  const updated = await prisma.adminBackgroundTask.updateMany({
+    where: {
+      id,
+      attempt: expectedAttempt,
+      status: { in: [BackgroundTaskStatus.FAILED, BackgroundTaskStatus.CANCELLED] },
+    },
     data: {
       status: BackgroundTaskStatus.PENDING,
       errorMessage: null,
@@ -371,12 +379,15 @@ export async function restartBackgroundTask(
       attempt: { increment: 1 },
       cancelledAttempt: null,
       cancelledAt: null,
-      result: undefined,
+      result: Prisma.DbNull,
     },
   });
+  if (!updated.count) {
+    throw new ConflictError("The task changed or is no longer eligible for retry.");
+  }
   const refreshed = await prisma.adminBackgroundTask.findUnique({ where: { id } });
-  if (!refreshed) {
-    throw new NotFoundError("Task not found");
+  if (!refreshed || refreshed.attempt !== expectedAttempt + 1 || refreshed.status !== BackgroundTaskStatus.PENDING) {
+    throw new ConflictError("The task changed after retry. Refresh its status.");
   }
   return refreshed;
 }

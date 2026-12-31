@@ -31,6 +31,7 @@ function makePayload(overrides?: Partial<PersonalizedHomePayload>): Personalized
       isCompleted: false,
       maxGuesses: 6,
     },
+    sports: [],
     rails: [],
     starterCollections: [
       {
@@ -46,6 +47,47 @@ function makePayload(overrides?: Partial<PersonalizedHomePayload>): Personalized
 }
 
 describe("AuthenticatedPersonalizedHome", () => {
+  it("links directly to sport hubs even when no daily puzzle or recommendations are available", () => {
+    const payload = makePayload({
+      sports: [{ name: "Cricket", slug: "cricket" }, { name: "Football", slug: "soccer" }],
+      dailyChallenge: null,
+      continuePlaying: [],
+      starterCollections: [],
+    });
+
+    render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
+
+    expect(screen.getByRole("link", { name: "Cricket" })).toHaveAttribute("href", "/topics/cricket");
+    expect(screen.getByRole("link", { name: "Football" })).toHaveAttribute("href", "/topics/soccer");
+    expect(screen.getByText(/No puzzle is available today/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /All sports/i })).toHaveAttribute("href", "/topics");
+  });
+
+  it("continues today's daily puzzle when the user has guesses remaining", () => {
+    const payload = makePayload();
+    payload.dailyChallenge = { ...payload.dailyChallenge!, solved: false, guessCount: 2 };
+
+    render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
+
+    expect(screen.getByText("2 of 6 guesses used")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Continue puzzle/i })).toHaveAttribute("href", "/daily");
+    expect(screen.queryByRole("link", { name: /Play now/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [true, 3, "Solved in 3 of 6 guesses"],
+    [false, 6, "Completed · Not solved"],
+  ] as const)("shows the persisted result for a completed daily puzzle (%s)", (solved, guessCount, status) => {
+    const payload = makePayload();
+    payload.dailyChallenge = { ...payload.dailyChallenge!, solved, guessCount, isCompleted: true };
+
+    render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
+
+    expect(screen.getByText(status)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View result" })).toHaveAttribute("href", "/daily");
+    expect(screen.queryByRole("link", { name: /Play now|Continue puzzle/i })).not.toBeInTheDocument();
+  });
+
   it("shows daily challenge first and describes completed history without implying an active run", () => {
     render(<AuthenticatedPersonalizedHome payload={makePayload()} variant="treatment" />);
     const history = screen.getByRole("heading", { name: "Recently played" });
@@ -59,6 +101,17 @@ describe("AuthenticatedPersonalizedHome", () => {
     }
   });
 
+  it("opens the real completed result independently of visiting the quiz again", () => {
+    render(<AuthenticatedPersonalizedHome payload={makePayload()} variant="treatment" />);
+
+    expect(screen.getByRole("link", { name: /View result IPL Captains/ })).toHaveAttribute(
+      "href", "/quizzes/ipl-captains-through-the-years/results/attempt_1"
+    );
+    expect(screen.getByRole("link", { name: /View quiz IPL Captains/ })).toHaveAttribute(
+      "href", "/quizzes/ipl-captains-through-the-years"
+    );
+  });
+
   it("does not promise another attempt when the quiz was completed today", () => {
     const payload = makePayload();
     payload.continuePlaying[0].lastPlayedLabel = "Today";
@@ -67,7 +120,7 @@ describe("AuthenticatedPersonalizedHome", () => {
     expect(screen.queryByRole("link", { name: /Resume|Play again IPL/ })).not.toBeInTheDocument();
   });
 
-  it("renders platform trending rail with truthful Trending Now semantics", () => {
+  it("labels the all-time popularity fallback without claiming a current trend", () => {
     const payload = makePayload({
       rails: [
         {
@@ -92,8 +145,8 @@ describe("AuthenticatedPersonalizedHome", () => {
 
     render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
 
-    expect(screen.getByRole("heading", { name: /Trending Now/i })).toBeInTheDocument();
-    expect(screen.getAllByText("Trending Now").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("heading", { name: /Popular quizzes/i })).toBeInTheDocument();
+    expect(screen.getAllByText("Popular quizzes").length).toBeGreaterThanOrEqual(1);
   });
 
   it("renders sport-scoped trending rail title and item content", () => {
@@ -121,7 +174,7 @@ describe("AuthenticatedPersonalizedHome", () => {
 
     render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
 
-    expect(screen.getByRole("heading", { name: /Trending in Your Sports/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Popular in your sports/i })).toBeInTheDocument();
     expect(screen.getAllByText(/IPL Powerplay Masters/i).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -182,7 +235,7 @@ describe("AuthenticatedPersonalizedHome", () => {
     render(<AuthenticatedPersonalizedHome payload={payload} variant="treatment" />);
 
     expect(screen.getByRole("heading", { name: /Related to Your Follows/i })).toBeInTheDocument();
-    expect(screen.getAllByText(/Network Adjacent/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Related to your follows: Mumbai Indians")).toBeInTheDocument();
   });
 
   it("renders duplicate top-sport rail kinds as separate sections", () => {
