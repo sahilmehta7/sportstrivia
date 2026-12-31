@@ -21,7 +21,7 @@ export default {
   callbacks: {
     async jwt({ token, user }) {
       // On initial sign in, transfer user ID and role to token
-      if (user) {
+      if (user?.id) {
         token.id = user.id;
         token.role = user.role;
       }

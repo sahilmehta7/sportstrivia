@@ -8,8 +8,8 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
     services:
       postgres:
         image: postgres:16
@@ -71,11 +71,12 @@ jobs:
             prisma/migrations/20261204000000_add_autopilot_batches \
             prisma/migrations/20261204141000_sportstrivia_oauth_grants \
             prisma/migrations/20261204150000_mcp_tool_idempotency \
-            prisma/migrations/20261231121500_atomic_completion_core "$migrations/"
+            prisma/migrations/20261231121500_atomic_completion_core \
+            prisma/migrations/20261231140000_completion_recovery "$migrations/"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           npm run prisma:migrate -- --config "$scratch/prisma.config.ts"
           applied_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
-          test "$applied_count" = 6
+          test "$applied_count" = 7
           legacy_unknown=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c 'SELECT COUNT(*) FROM "QuizAttempt" WHERE "coreEffectsAppliedAt" IS NULL AND "completionBonusAwarded" IS NULL')
           test "$legacy_unknown" = 1
           backfilled_count=$(psql "$DATABASE_URL" -At -v ON_ERROR_STOP=1 -c "SELECT COUNT(*) FROM \"UserInterestPreference\" WHERE \"userId\" = 'legacy-user' AND \"topicId\" = 'legacy-topic'")
@@ -112,6 +113,8 @@ jobs:
         env:
           AUTH_SECRET: local-ci-fixture-only-not-a-production-secret
           AUTH_TRUST_HOST: "true"
+          NEXTAUTH_URL: http://127.0.0.1:3200
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3200
           DB_MAX_CONNECTIONS: "1"
         run: |
           export DATABASE_URL='postgresql://fixture:fixture@127.0.0.1:55439/postgres?sslmode=disable'
@@ -136,3 +139,7 @@ jobs:
           done
           grep -q 'Ready' /tmp/sportstrivia-fixture-app.log
           npm run fixture:http || { cat /tmp/sportstrivia-fixture-app.log; exit 1; }
+          node --import tsx scripts/fixtures/check-completion-http.ts
+          export CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          test -x "$CHROMIUM_EXECUTABLE"
+          npm run fixture:browser

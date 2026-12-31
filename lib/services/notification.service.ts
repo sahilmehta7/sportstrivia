@@ -32,6 +32,7 @@ const notificationMessages: Record<NotificationType, string> = {
 };
 
 type NotificationDeliveryOptions = {
+  deliveryId?: string;
   push?:
   | false
   | (Partial<PushMessagePayload> & {
@@ -77,17 +78,13 @@ export async function createNotification(
 ): Promise<void> {
   const defaultTitle = notificationMessages[type] ?? "Sports Trivia";
 
-  const notification = await prisma.notification.create({
-    data: {
-      userId,
-      type,
-      content: JSON.stringify({
-        title: defaultTitle,
-        ...data,
-      }),
-      read: false,
-    },
-  });
+  const record = { userId, type, content: JSON.stringify({ title: defaultTitle, ...data }), read: false };
+  const id = options?.deliveryId;
+  if (id) {
+    const created = await prisma.notification.createMany({ data: [{ ...record, id }], skipDuplicates: true });
+    if (!created.count) return;
+  }
+  const notification = id ? { id } : await prisma.notification.create({ data: record });
 
   if (options?.push === false) {
     return;
