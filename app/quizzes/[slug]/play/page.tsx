@@ -75,6 +75,8 @@ export default async function QuizPlayPage({ params }: QuizPlayPageProps) {
   return (
     <div className="min-h-screen bg-background px-0 pb-12 pt-8 sm:px-4">
       <QuizPlayClient
+        key={`${userId}:${quiz.id}`}
+        userId={userId}
         quizId={quiz.id}
         quizTitle={quiz.title}
         quizSlug={slug}

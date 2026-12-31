@@ -96,6 +96,26 @@ suite("quiz persistence integrity", () => {
     expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
     expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
   });
+  test("resumes an owned open attempt at the limit without creating another or exposing keys", async () => {
+    const quiz = await limitedQuiz("integrity-resume");
+    const run = await attempt(quiz.id);
+    const response = await startAttempt(request({ quizId: quiz.id, resumeAttemptId: run.id }));
+    expect(response.status).toBe(200);
+    const data = (await response.json()).data;
+    expect(data.attempt.id).toBe(run.id);
+    expect(data.questions.map((q: {id:string}) => q.id)).toEqual([questionId]);
+    expect(data.questions[0].answers[0]).not.toHaveProperty("isCorrect");
+    const other = await prisma.user.create({ data: { email: "other-resume@example.test" } });
+    jest.mocked(requireAuth).mockResolvedValueOnce({ id: other.id } as Awaited<ReturnType<typeof requireAuth>>);
+    expect((await startAttempt(request({ quizId: quiz.id, resumeAttemptId: run.id }))).status).toBe(404);
+    const different = await limitedQuiz("integrity-different");
+    expect((await startAttempt(request({ quizId: different.id, resumeAttemptId: run.id }))).status).toBe(404);
+    await prisma.quizAttempt.update({ where: { id: run.id }, data: { startedAt: new Date(Date.now() - 86_401_000) } });
+    expect((await startAttempt(request({ quizId: quiz.id, resumeAttemptId: run.id }))).status).toBe(410);
+    await prisma.quizAttempt.update({ where: { id: run.id }, data: { completedAt: new Date() } });
+    expect((await startAttempt(request({ quizId: quiz.id, resumeAttemptId: run.id }))).status).toBe(409);
+    expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id } })).toBe(1);
+  });
   native("admits exactly one competitive attempt under concurrent starts", async () => {
     const quiz = await limitedQuiz("integrity-attempt-race");
     const responses = await Promise.all(Array.from({ length: 4 }, () =>

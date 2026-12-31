@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chromium } from "playwright";
 import { encode } from "next-auth/jwt";
 import { prisma } from "@/lib/db";
 
@@ -44,6 +45,11 @@ async function main() {
   assert.equal(result.questions[0].answers.some((answer: any) => "isCorrect" in answer), false);
   assert.equal(result.attemptLimit.remaining, 0);
   assert.equal((await call("/api/attempts", "POST", { quizId: quiz.id }, ownerCookie)).status, 403);
+  const resume = { quizId: quiz.id, resumeAttemptId: result.attempt.id };
+  assert.equal((await call("/api/attempts", "POST", resume, otherCookie)).status, 404);
+  const restored = await call("/api/attempts", "POST", resume, ownerCookie);
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).data.attempt.id, result.attempt.id);
   const attemptRoute = "/api/attempts/" + result.attempt.id;
   assert.equal((await call(attemptRoute, "PATCH", {}, otherCookie)).status, 403);
   const payload = { answers: [{ questionId: question.id, answerId: question.answers.find(a => a.isCorrect)!.id, timeSpent: 5 }] };
@@ -65,6 +71,34 @@ async function main() {
   assert.equal(user.totalPoints, savedData.attempt.totalPoints);
   assert.equal(await prisma.quizCompletionBonusAward.count({ where: { quizId: quiz.id, userId: owner.id } }), 1);
   assert.equal(await prisma.quizLeaderboard.count({ where: { quizId: quiz.id, userId: owner.id } }), 1);
+  if (process.env.GITHUB_ACTIONS || process.env.CHROMIUM_EXECUTABLE) {
+    const browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : { channel: "chrome" });
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+      // Supply the secure fixture session only on requests to the local HTTP server.
+      await page.route(base + "/**", async route => {
+        if (route.request().url().startsWith(base + "/_next/")) return route.continue();
+        const response = await route.fetch({
+          maxRedirects: 0,
+          headers: { ...route.request().headers(), cookie: otherCookie },
+        });
+        await route.fulfill({ response });
+      });
+      const detail = base + "/quizzes/" + quiz.slug;
+      const answer = page.getByText("Arsenal", { exact: true }).first();
+      await page.goto(detail + "/play");
+      await answer.waitFor();
+      await page.reload();
+      await answer.waitFor();
+      await page.goto(detail);
+      await page.getByRole("link", { name: "Resume quiz" }).click();
+      await answer.waitFor();
+      assert.equal(await prisma.quizAttempt.count({ where: { quizId: quiz.id, userId: outsider.id } }), 1);
+      console.log("PASS: mobile Chrome reload and resume at the limit preserve a single attempt");
+    } finally {
+      await browser.close();
+    }
+  }
   console.log("PASS: authenticated HTTP start, origin/ownership enforcement, competitive limit, correct answer, committed bonus and points, results and replay");
 }
 
