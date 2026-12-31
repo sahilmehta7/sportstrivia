@@ -1,47 +1,12 @@
 
 import Link from "next/link";
 import { auth } from "@/lib/auth";
-import { getPublicQuizList } from "@/lib/services/public-quiz.service";
+import { getPublicQuizList, getPublicQuizSportRails } from "@/lib/services/public-quiz.service";
 import { QuizzesContent } from "@/app/quizzes/QuizzesContent";
 import {
     SearchParams, hasPublicQuizFilters, parsePublicFilters, publicQuizPageHref,
 } from "@/app/quizzes/quiz-utils";
 import { ItemListStructuredData } from "@/components/seo/ItemListStructuredData";
-
-async function getAllPublishedQuizzes(userId?: string) {
-    const firstPage = await getPublicQuizList(
-        {
-            page: 1,
-            limit: 50,
-            sortBy: "createdAt",
-            sortOrder: "desc",
-        },
-        { telemetryUserId: userId, telemetryEnabled: false }
-    );
-
-    if (firstPage.pagination.pages <= 1) {
-        return firstPage.quizzes;
-    }
-
-    const restPages = await Promise.all(
-        Array.from({ length: firstPage.pagination.pages - 1 }, (_, index) =>
-            getPublicQuizList(
-                {
-                    page: index + 2,
-                    limit: 50,
-                    sortBy: "createdAt",
-                    sortOrder: "desc",
-                },
-                { telemetryUserId: userId, telemetryEnabled: false }
-            )
-        )
-    );
-
-    return [
-        ...firstPage.quizzes,
-        ...restPages.flatMap((pageResult) => pageResult.quizzes),
-    ];
-}
 
 export async function QuizListSection({
     searchParams,
@@ -54,7 +19,8 @@ export async function QuizListSection({
     const result = filtered
         ? await getPublicQuizList(parsePublicFilters(searchParams), { telemetryUserId: userId, telemetryEnabled: false })
         : null;
-    const quizzes = result ? result.quizzes : await getAllPublishedQuizzes(userId);
+    const sportRails = result ? undefined : await getPublicQuizSportRails();
+    const quizzes = result ? result.quizzes : (sportRails ?? []).flatMap(rail => rail.items);
     const pagination = result?.pagination;
 
 
@@ -75,6 +41,7 @@ export async function QuizListSection({
             <QuizzesContent
                 quizzes={quizzes}
                 filtered={filtered}
+                sportRails={sportRails}
             />
             {filtered && pagination && (
                 <nav aria-label="Quiz results pagination" className="flex flex-wrap items-center gap-4">
