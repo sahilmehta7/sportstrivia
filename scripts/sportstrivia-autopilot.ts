@@ -82,7 +82,7 @@ async function generateDraft(batch: ClaimedBatch) {
       type: "AI_QUIZ_GENERATION", label: "Autopilot quiz • " + input.topic,
       input: { ...input, effectiveTopic: input.topic, quizSport: input.sport },
     });
-    await processAIQuizTask(task.id);
+    await processAIQuizTask(task.id, task.attempt);
     const finished = await prisma.adminBackgroundTask.findUnique({ where: { id: task.id } });
     if (finished?.status !== "COMPLETED") throw new Error("Quiz generation did not complete.");
     const result = z.object({ quiz: z.unknown() }).parse(finished.result);

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/auth-helpers";
-import { BadRequestError, handleError, successResponse } from "@/lib/errors";
+import { BadRequestError, ConflictError, handleError, successResponse } from "@/lib/errors";
+import { getOwnedBackgroundTaskOrThrow } from "@/lib/services/background-task.service";
 import { processAIQuizTask } from "@/lib/services/ai-quiz-processor.service";
 
 // Use Node.js runtime for long-running AI operations
@@ -23,18 +24,11 @@ export const maxDuration = 300; // 5 minutes - only honored on Enterprise plan
  * The main route (/api/admin/ai/generate-quiz) now uses Next.js after() to process tasks
  * directly without requiring this HTTP endpoint.
  * 
- * For internal calls, you can bypass auth by setting x-internal-call header.
- * For external/manual calls, admin authentication is required.
+ * Admin authentication is required for every HTTP invocation.
  */
 export async function POST(request: NextRequest) {
   try {
-    // Check if this is an internal call (from same deployment)
-    const isInternalCall = request.headers.get('x-internal-call') === 'true';
-    
-    // Only require admin auth for external calls
-    if (!isInternalCall) {
-      await requireAdmin();
-    }
+    const admin = await requireAdmin();
 
     const body = await request.json();
     const { taskId } = body;
@@ -43,12 +37,17 @@ export async function POST(request: NextRequest) {
       throw new BadRequestError("taskId is required");
     }
 
-    await processAIQuizTask(taskId);
+    const task = await getOwnedBackgroundTaskOrThrow(taskId, admin.id);
+    if (task.type !== "AI_QUIZ_GENERATION" || task.status !== "PENDING") {
+      throw new ConflictError("Only a pending AI quiz generation task can be processed.");
+    }
+    await processAIQuizTask(taskId, task.attempt);
+    const current = await getOwnedBackgroundTaskOrThrow(taskId, admin.id);
 
     return successResponse({
       taskId,
-      status: "completed",
-      message: "Task processing completed",
+      status: current.status.toLowerCase(),
+      message: `Task status: ${current.status.toLowerCase()}`,
     });
   } catch (error) {
     return handleError(error);

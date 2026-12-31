@@ -62,9 +62,10 @@ test("retry refuses stale or currently active attempts", async () => {
   expect(after).not.toHaveBeenCalled();
 });
 
-test("backup restore with missing upload session does not reset task", async () => {
+test("backup restore cannot bypass dedicated admission with generic retry", async () => {
   task.type = "BACKUP_RESTORE";
-  await expect(retryTask(task.id, task.attempt)).rejects.toThrow(/upload session|uploadSessionId/i);
+  task.input = { uploadSessionId: "validated-session" };
+  await expect(retryTask(task.id, task.attempt)).rejects.toThrow(/retry/i);
   expect(task.status).toBe("FAILED");
   expect(task.attempt).toBe(2);
 });
@@ -80,5 +81,12 @@ test("valid retry creates a new pending attempt, clears stale result and schedul
 test("stale cancellation does not cancel a newer attempt", async () => {
   task.status = "IN_PROGRESS";
   await expect(cancelTask(task.id, 1)).rejects.toThrow(/changed|attempt/i);
+  expect(task.status).toBe("IN_PROGRESS");
+});
+
+test("active backup restore cannot be cancelled through generic task controls", async () => {
+  task.type = "BACKUP_RESTORE";
+  task.status = "IN_PROGRESS";
+  await expect(cancelTask(task.id, 2)).rejects.toThrow(/cancellation/i);
   expect(task.status).toBe("IN_PROGRESS");
 });

@@ -28,7 +28,7 @@ export async function POST(_request: NextRequest) {
     });
     taskId = task.id;
 
-    await markBackgroundTaskInProgress(task.id);
+    await markBackgroundTaskInProgress(task.id, task.attempt);
     const snapshot = await createEncryptedBackupSnapshot();
 
     await markBackgroundTaskCompleted(task.id, {

@@ -259,7 +259,7 @@ export async function markBackgroundTaskInProgress(
   id: string,
   attempt?: number
 ): Promise<AdminBackgroundTask | null> {
-  return guardedUpdateTask(
+  const claimed = await guardedUpdateTask(
     id,
     {
       status: BackgroundTaskStatus.IN_PROGRESS,
@@ -269,9 +269,11 @@ export async function markBackgroundTaskInProgress(
     },
     {
       attempt,
-      allowedStatuses: [BackgroundTaskStatus.PENDING, BackgroundTaskStatus.IN_PROGRESS],
+      allowedStatuses: [BackgroundTaskStatus.PENDING],
     }
   );
+  return claimed?.status === BackgroundTaskStatus.IN_PROGRESS &&
+    (attempt === undefined || claimed.attempt === attempt) ? claimed : null;
 }
 
 export async function markBackgroundTaskCompleted(

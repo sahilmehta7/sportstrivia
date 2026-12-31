@@ -135,6 +135,12 @@ describe("ai-quiz-processor.service", () => {
   });
 
   describe("processAIQuizTask", () => {
+    it("does not allow a stale scheduled callback to claim a later attempt", async () => {
+      getCurrentTaskExecutionContext.mockResolvedValue({ taskId: mockTaskId, attempt: 2 });
+      await processAIQuizTask(mockTaskId, 1);
+      expect(markBackgroundTaskInProgress).not.toHaveBeenCalled();
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
     it("should process a valid task successfully", async () => {
       await processAIQuizTask(mockTaskId);
 

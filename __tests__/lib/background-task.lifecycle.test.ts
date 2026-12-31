@@ -59,7 +59,7 @@ jest.mock("@/lib/db", () => {
   };
 });
 
-import { cancelBackgroundTask, markBackgroundTaskCompleted, restartBackgroundTask } from "@/lib/services/background-task.service";
+import { cancelBackgroundTask, markBackgroundTaskCompleted, markBackgroundTaskInProgress, restartBackgroundTask } from "@/lib/services/background-task.service";
 
 describe("background task lifecycle guards", () => {
   beforeEach(() => {
@@ -79,5 +79,10 @@ describe("background task lifecycle guards", () => {
     const restarted = await restartBackgroundTask("task_1", 1);
     expect((restarted as any).attempt).toBe(2);
     expect(restarted.status).toBe("PENDING");
+  });
+  it("claims pending work once and rejects stale or duplicate callbacks", async () => {
+    expect(await markBackgroundTaskInProgress("task_1", 1)).toBeNull();
+    expect((await markBackgroundTaskInProgress("task_1", 2))?.status).toBe("IN_PROGRESS");
+    expect(await markBackgroundTaskInProgress("task_1", 2)).toBeNull();
   });
 });

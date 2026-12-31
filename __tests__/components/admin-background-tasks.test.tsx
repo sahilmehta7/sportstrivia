@@ -49,3 +49,12 @@ test("cancellation sends the displayed attempt and reports confirmed status", as
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/cancelled/i));
   expect(cancelTask).toHaveBeenCalledWith("task-1", 2);
 });
+
+test("backup restore has neither generic retry nor cancellation controls", () => {
+  render(<AdminAiTasksClient initialTasks={[
+    row({ type: "BACKUP_RESTORE" }),
+    row({ id: "task-2", type: "BACKUP_RESTORE", status: "IN_PROGRESS" }),
+  ]} />);
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cancel task" })).not.toBeInTheDocument();
+});

@@ -50,6 +50,7 @@ describe("/api/admin/ai/generate-quiz", () => {
       userId: "admin_123",
       type: "AI_QUIZ_GENERATION",
       status: "PENDING",
+      attempt: 1,
     });
 
     processAIQuizTask.mockResolvedValue(undefined);
@@ -89,7 +90,7 @@ describe("/api/admin/ai/generate-quiz", () => {
       })
     );
     expect(after).toHaveBeenCalled();
-    expect(processAIQuizTask).toHaveBeenCalledWith("task_123");
+    expect(processAIQuizTask).toHaveBeenCalledWith("task_123", 1);
     expect(json.data.taskId).toBe("task_123");
     expect(json.data.status).toBe("processing");
   });

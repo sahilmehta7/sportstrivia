@@ -22,6 +22,8 @@ jest.mock("@/lib/services/ai-quiz-processor.service", () => ({
   processAIQuizTask: jest.fn(),
 }));
 
+jest.mock("@/lib/services/background-task.service", () => ({ getOwnedBackgroundTaskOrThrow: jest.fn() }));
+const { getOwnedBackgroundTaskOrThrow } = require("@/lib/services/background-task.service");
 const { requireAdmin } = require("@/lib/auth-helpers");
 const { processAIQuizTask } = require("@/lib/services/ai-quiz-processor.service");
 
@@ -29,6 +31,9 @@ describe("/api/admin/ai/generate-quiz/process", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     processAIQuizTask.mockResolvedValue(undefined);
+    requireAdmin.mockResolvedValue({ id: "admin_123", role: "ADMIN" });
+    getOwnedBackgroundTaskOrThrow.mockReset().mockResolvedValueOnce({ type: "AI_QUIZ_GENERATION", status: "PENDING", attempt: 2 })
+      .mockResolvedValue({ type: "AI_QUIZ_GENERATION", status: "COMPLETED", attempt: 2 });
   });
 
   const createMockRequest = (body: any, isInternalCall = false) => ({
@@ -50,20 +55,21 @@ describe("/api/admin/ai/generate-quiz/process", () => {
     const json = await (response as any).json();
 
     expect(requireAdmin).toHaveBeenCalled();
-    expect(processAIQuizTask).toHaveBeenCalledWith("task_123");
+    expect(processAIQuizTask).toHaveBeenCalledWith("task_123", 2);
     expect(json.data.taskId).toBe("task_123");
     expect(json.data.status).toBe("completed");
   });
 
-  it("should skip auth for internal calls", async () => {
+  it("rejects forged internal calls without an admin session", async () => {
+    requireAdmin.mockRejectedValueOnce(new Error("Unauthorized"));
     const req = createMockRequest({ taskId: "task_123" }, true);
 
     const response = await POST(req);
     const json = await (response as any).json();
 
-    expect(requireAdmin).not.toHaveBeenCalled();
-    expect(processAIQuizTask).toHaveBeenCalledWith("task_123");
-    expect(json.data.status).toBe("completed");
+    expect(requireAdmin).toHaveBeenCalled();
+    expect(processAIQuizTask).not.toHaveBeenCalled();
+    expect(json.error).toBeDefined();
   });
 
   it("should return error if taskId is missing", async () => {
@@ -85,6 +91,6 @@ describe("/api/admin/ai/generate-quiz/process", () => {
     const json = await (response as any).json();
 
     expect(json.error).toBeDefined();
-    expect(processAIQuizTask).toHaveBeenCalledWith("task_123");
+    expect(processAIQuizTask).toHaveBeenCalledWith("task_123", 2);
   });
 });

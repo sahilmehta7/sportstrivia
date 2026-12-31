@@ -10,7 +10,7 @@ import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { retryTask, cancelTask } from "./actions";
-import { isRetryableBackgroundTask } from "@/lib/admin/background-task-policy";
+import { isRetryableBackgroundTask, isCancellableBackgroundTask } from "@/lib/admin/background-task-policy";
 
 function formatTaskType(type: BackgroundTaskType): string {
     switch (type) {
@@ -170,7 +170,7 @@ export function AdminAiTasksClient({ initialTasks }: AdminAiTasksClientProps) {
                                                     {pendingTask === task.id ? "Retrying…" : "Retry"}
                                                 </Button>
                                             )}
-                                            {(task.status === "PENDING" || task.status === "IN_PROGRESS") && (
+                                            {isCancellableBackgroundTask(task) && (
                                                 <Button
                                                     size="sm"
                                                     variant="destructive"

@@ -6,7 +6,7 @@ The Phase 1/2 release is the base. This branch stacks independently reviewable c
 1. Discovery: native GET search (sport/difficulty filters, canonical links, pagination, differentiated failure/empty states); scoped topic detail navigation, shared breadcrumbs/JSON-LD, deduplicated eligible listings; homepage uses shared featured-sport counts.
 2. Quiz experience: truthful primary action for account, publication, schedule and attempt eligibility; answer review is the default, including skipped questions only when reveal policy allows; remove fake grid rarity and unverified replay promises. Preserve attempt creation, selection, scoring and timers.
 3. Authenticated home: persisted puzzle progress, actual completed results, direct sport hubs, stale streak read-time correction, eligible recommendation windows, truthful popularity labels and clearer hierarchy.
-4. Admin task recovery: common retry eligibility, owned task access, attempt compare-and-set, stale result reset and stale callback guards; clear status/error feedback and active-only visible-tab polling.
+4. Admin task recovery: common retry eligibility, owned task access, attempt compare-and-set, stale result reset and stale callback guards; clear status/error feedback and active-only visible-tab polling. Single-claim workers bind the original attempt; backup restore stays in its validated admission workflow; manual processing and parse retries require scoped admin access.
 5. Architecture: count actual available quiz groups; normalize association-football aliases while preserving American Football, bound each sport preview to 12 cards and query batches to four. Full catalogue remains paginated via Browse all quizzes; no forced data cleanup.
 
 ## Verification and release

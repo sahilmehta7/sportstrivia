@@ -3,7 +3,7 @@
 import { requireAdmin } from "@/lib/auth-helpers";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { isRetryableBackgroundTask } from "@/lib/admin/background-task-policy";
+import { isRetryableBackgroundTask, isCancellableBackgroundTask } from "@/lib/admin/background-task-policy";
 import { ConflictError } from "@/lib/errors";
 import {
   cancelBackgroundTask,
@@ -21,13 +21,6 @@ export async function retryTask(taskId: string, expectedAttempt: number) {
     throw new ConflictError("Retry is not available for this task type or status.");
   }
 
-  const input = task.input;
-  const uploadSessionId = input && typeof input === "object" && !Array.isArray(input) &&
-    typeof input.uploadSessionId === "string" ? input.uploadSessionId : null;
-  if (task.type === "BACKUP_RESTORE" && !uploadSessionId) {
-    throw new ConflictError("Cannot retry restore task: missing upload session ID.");
-  }
-
   const restarted = await restartBackgroundTask(taskId, expectedAttempt);
   after(async () => {
     try {
@@ -37,9 +30,6 @@ export async function retryTask(taskId: string, expectedAttempt: number) {
       } else if (task.type === "AI_TOPIC_QUESTION_GENERATION") {
         const { processAIQuestionsTask } = await import("@/lib/services/ai-questions-processor.service");
         await processAIQuestionsTask(taskId, restarted.attempt);
-      } else if (task.type === "BACKUP_RESTORE" && uploadSessionId) {
-        const { processBackupRestoreTask } = await import("@/lib/services/backup-restore-task-processor.service");
-        await processBackupRestoreTask({ taskId, uploadSessionId, actorId: admin.id, attempt: restarted.attempt });
       }
     } catch (error) {
       console.error("[AI Task] Retry callback failed", {
@@ -58,6 +48,9 @@ export async function cancelTask(taskId: string, expectedAttempt: number) {
   const task = await getOwnedBackgroundTaskOrThrow(taskId, admin.id);
   if (task.attempt !== expectedAttempt) {
     throw new ConflictError("The task attempt changed. Refresh before cancelling.");
+  }
+  if (!isCancellableBackgroundTask(task)) {
+    throw new ConflictError("Cancellation is not available for this task type or status.");
   }
   const cancelled = await cancelBackgroundTask(task.id, expectedAttempt);
   if (!cancelled || cancelled.status !== "CANCELLED" || cancelled.attempt !== expectedAttempt) {
