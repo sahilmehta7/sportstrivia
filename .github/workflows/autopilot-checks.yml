@@ -143,3 +143,6 @@ jobs:
           export CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
           test -x "$CHROMIUM_EXECUTABLE"
           npm run fixture:browser
+          npm run pwa:validate
+          node scripts/fixtures/check-worker-policy.mjs
+          node scripts/fixtures/check-pwa.mjs

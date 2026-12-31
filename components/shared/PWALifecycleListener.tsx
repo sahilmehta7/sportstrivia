@@ -25,15 +25,15 @@ export function PWALifecycleListener() {
   useEffect(() => {
     // 1. Handle "Before Install Prompt" (Custom Install Button Support)
     const handleBeforeInstallPrompt = (e: BeforeInstallPromptEvent) => {
-      // Prevent the mini-infobar from appearing on mobile
-      e.preventDefault();
+      // Keep the native install prompt available.
+
       // Optionally broadcast this event to other components via a custom event
       window.dispatchEvent(new CustomEvent("pwa-installavailable", { detail: e }));
     };
 
     // 2. Handle Service Worker Updates
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.ready.then((registration) => {
+      if (process.env.NODE_ENV === "production") navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then((registration) => {
         registration.onupdatefound = () => {
           const newWorker = registration.installing;
           if (newWorker) {
@@ -60,7 +60,7 @@ export function PWALifecycleListener() {
             };
           }
         };
-      });
+      }).catch(() => console.warn("Offline support unavailable"));
     }
 
     window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
