@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 22
     services:
       postgres:
@@ -140,5 +140,6 @@ jobs:
           grep -q 'Ready' /tmp/sportstrivia-fixture-app.log
           npm run fixture:http || { cat /tmp/sportstrivia-fixture-app.log; exit 1; }
           node --import tsx scripts/fixtures/check-completion-http.ts
-          npx playwright install chromium --only-shell
+          export CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          test -x "$CHROMIUM_EXECUTABLE"
           npm run fixture:browser
