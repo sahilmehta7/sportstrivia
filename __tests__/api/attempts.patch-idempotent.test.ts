@@ -11,6 +11,7 @@ jest.mock("next/server", () => ({
 }));
 
 import { PATCH } from "@/app/api/attempts/[id]/route";
+import { applyCompletionCore } from "@/lib/services/completion-core.service";
 
 jest.mock("@/lib/auth-helpers", () => ({
   requireAuth: jest.fn(),
@@ -40,8 +41,11 @@ jest.mock("@/lib/services/notification.service", () => ({
   createNotification: jest.fn().mockResolvedValue(null),
 }));
 
-jest.mock("@/lib/services/progression.service", () => ({
-  applyProgression: jest.fn().mockResolvedValue(null),
+jest.mock("@/lib/services/completion-core.service", () => ({
+  applyCompletionCore: jest.fn().mockResolvedValue({
+    completedAt: new Date("2026-02-11T00:00:06.000Z"), totalPoints: 10, bonus: 0, progression: null,
+    streakNotification: null,
+  }),
 }));
 
 var prismaMock: any;
@@ -177,20 +181,35 @@ describe("PATCH /api/attempts/[id] idempotency and duplicate handling", () => {
     expect(createManyCall.skipDuplicates).toBe(true);
 
     const json = await response.json();
-    expect(json.data.bonusStatus).toBe("PENDING");
-    expect(json.data.completionBonusAwarded).toBeNull();
+    expect(json.data.bonusStatus).toBe("APPLIED");
+    expect(json.data.completionBonusAwarded).toBe(0);
+    expect(applyCompletionCore).toHaveBeenCalledTimes(1);
+    expect(prismaMock.quizAttempt.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ coreEffectsAppliedAt: expect.any(Date), completionBonusAwarded: 0 }) }));
   });
 
   it("returns saved completion without writing again", async () => {
     prismaMock.quizAttempt.findUnique.mockResolvedValueOnce({
       id: "attempt_2", userId: "user_1", quizId: "quiz_1",
-      completedAt: new Date(), score: 100, passed: true, quiz: { slug: "quiz-1" },
+      completedAt: new Date(), coreEffectsAppliedAt: new Date(), completionBonusAwarded: 25, score: 100, passed: true, quiz: { slug: "quiz-1" },
     });
     const response = await PATCH({ json: async () => ({ answers: [] }) } as any,
       { params: Promise.resolve({ id: "attempt_2" }) });
     const json = await response.json();
     expect(json.data.bonusStatus).toBe("APPLIED");
     expect(json.data.attempt.score).toBe(100);
+    expect(json.data.completionBonusAwarded).toBe(25);
+    expect(applyCompletionCore).not.toHaveBeenCalled();
+    expect(prismaMock.quizAttempt.update).not.toHaveBeenCalled();
+  });
+  it("reports unknown core effects for a legacy completion without replaying points", async () => {
+    prismaMock.quizAttempt.findUnique.mockResolvedValueOnce({
+      id: "legacy", userId: "user_1", quizId: "quiz_1", completedAt: new Date(),
+      coreEffectsAppliedAt: null, completionBonusAwarded: null,
+      quiz: { slug: "quiz-1" }, score: 100, passed: true,
+    });
+    const response = await PATCH({ json: async () => ({}) } as any, { params: Promise.resolve({ id: "legacy" }) });
+    expect((await response.json()).data).toMatchObject({ bonusStatus: "UNKNOWN", completionBonusAwarded: null });
+    expect(applyCompletionCore).not.toHaveBeenCalled();
     expect(prismaMock.quizAttempt.update).not.toHaveBeenCalled();
   });
 });

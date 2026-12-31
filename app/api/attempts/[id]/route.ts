@@ -2,10 +2,9 @@ import { NextRequest, after } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-helpers";
 import { handleError, successResponse, NotFoundError, UnauthorizedError, ForbiddenError } from "@/lib/errors";
-import { applyProgression, type TierProgress } from "@/lib/services/progression.service";
+import { applyCompletionCore } from "@/lib/services/completion-core.service";
 import { computeQuizScale } from "@/lib/scoring/computeQuizScale";
 import { computeQuestionScore } from "@/lib/scoring/computeQuestionScore";
-import { awardCompletionBonusIfEligible } from "@/lib/services/awardCompletionBonus";
 import type { Prisma } from "@prisma/client";
 import { checkAndAwardBadges } from "@/lib/services/badge.service";
 import { recomputeUserProgress } from "@/lib/services/gamification.service";
@@ -309,8 +308,8 @@ export async function PATCH(
                 return { replay: successResponse({
                     awardedBadges: [],
                     progression: null,
-                    completionBonusAwarded: null,
-                    bonusStatus: "APPLIED" as const,
+                    completionBonusAwarded: attempt.completionBonusAwarded,
+                    bonusStatus: attempt.coreEffectsAppliedAt ? "APPLIED" as const : "UNKNOWN" as const,
                     attempt: {
                         id: attempt.id,
                         quizId: attempt.quizId,
@@ -494,82 +493,56 @@ export async function PATCH(
                     tx.userAnswer.update({ where: { id: answerId }, data })
                 ));
             }
+            const core = await applyCompletionCore(tx, {
+                userId: user.id, quizId: attempt.quizId, passed,
+                isPracticeMode: attempt.isPracticeMode, completionBonus: updatedAttempt.quiz.completionBonus,
+                basePoints: totalPoints, score: scorePercentage, averageResponseTime,
+                startedAt: attempt.startedAt, answers: orderedAnswers,
+            });
             const completedAttempt = await tx.quizAttempt.update({
                 where: { id },
                 data: {
-                    score: scorePercentage, correctAnswers, passed, completedAt: new Date(),
-                    totalPoints, longestStreak, averageResponseTime, totalTimeSpent,
+                    score: scorePercentage, correctAnswers, passed, completedAt: core.completedAt,
+                    coreEffectsAppliedAt: core.completedAt, completionBonusAwarded: core.bonus,
+                    totalPoints: core.totalPoints, longestStreak, averageResponseTime, totalTimeSpent,
                 },
                 include: { quiz: { select: quizSelection }, userAnswers: userAnswerSelection },
             });
-            return { attempt, completedAttempt, passed, totalPoints, scorePercentage, averageResponseTime };
+            return { attempt, completedAttempt, scorePercentage, core };
         });
         if ("replay" in outcome) return outcome.replay;
-        const { attempt, completedAttempt, passed, totalPoints, scorePercentage, averageResponseTime } = outcome;
+        const { attempt, completedAttempt, scorePercentage, core } = outcome;
 
-        // Calculate elapsed time for leaderboard (needed before parallel execution)
-        const totalElapsedSeconds = Math.floor(
-            (new Date().getTime() - attempt.startedAt.getTime()) / 1000
-        );
-
+        // Core rewards are committed. Derived effects and external delivery remain best-effort
+        // until they have a durable replay worker; report individual failures.
         after(async () => {
-            try {
-                // 1. Award completion bonus
-                let bonus = 0;
-                if (passed && !attempt.isPracticeMode) {
-                    bonus = await awardCompletionBonusIfEligible({
-                        userId: user.id,
-                        quizId: attempt.quizId,
-                    });
-                    if (bonus > 0) {
-                        // Update attempt total points with bonus
-                        await prisma.quizAttempt.update({
-                            where: { id: completedAttempt.id },
-                            data: { totalPoints: completedAttempt.totalPoints + bonus },
-                        });
-                    }
-                }
-
-                const finalPoints = totalPoints + bonus;
-
-                // 2. Run other updates in parallel
-                await Promise.allSettled([
-                    updateUserStatistics(
-                        user.id,
-                        attempt.quizId,
-                        completedAttempt,
-                        finalPoints
-                    ),
-                    attempt.isPracticeMode
-                        ? Promise.resolve(null)
-                        : updateQuizLeaderboard(
-                            user.id,
-                            attempt.quizId,
-                            scorePercentage,
-                            finalPoints,
-                            averageResponseTime,
-                            totalElapsedSeconds
-                        ),
-                    checkAndAwardBadges(user.id, {
-                        quizId: attempt.quizId,
-                        topicId: attempt.quiz.topicConfigs[0]?.topicId,
-                        sport: attempt.quiz.sport || undefined,
-                        score: scorePercentage,
-                        isPracticeMode: attempt.isPracticeMode
-                    }),
-                    touchCollectionProgressOnQuizCompletion(user.id, attempt.quizId),
-                    recomputeUserProgress(user.id)
-                ]);
-            } catch (err) {
-                console.error("Background task error:", err);
-            }
+            const effects = [
+                { name: "badges", run: () => checkAndAwardBadges(user.id, {
+                    quizId: attempt.quizId, topicId: attempt.quiz.topicConfigs[0]?.topicId,
+                    sport: attempt.quiz.sport || undefined, score: scorePercentage, isPracticeMode: attempt.isPracticeMode,
+                }) },
+                { name: "collections", run: () => touchCollectionProgressOnQuizCompletion(user.id, attempt.quizId) },
+                { name: "gamification", run: () => recomputeUserProgress(user.id) },
+                { name: "streak notification", run: () => core.streakNotification ? createNotification(
+                    user.id, "STREAK_UPDATED",
+                    { streak: core.streakNotification.streak, longestStreak: core.streakNotification.longestStreak },
+                    { push: { title: "Streak update", body: core.streakNotification.body,
+                        url: "/profile/me", tag: `streak:${core.streakNotification.day}`,
+                        data: { streak: core.streakNotification.streak, longestStreak: core.streakNotification.longestStreak },
+                    } },
+                ) : Promise.resolve(null) },
+            ];
+            const results = await Promise.allSettled(effects.map(effect => effect.run()));
+            results.forEach((result, i) => {
+                if (result.status === "rejected") console.error("[completion] Derived effect failed:", effects[i].name);
+            });
         });
 
         return successResponse({
             awardedBadges: [],
-            progression: null,
-            completionBonusAwarded: null,
-            bonusStatus: "PENDING" as const,
+            progression: core.progression,
+            completionBonusAwarded: core.bonus,
+            bonusStatus: "APPLIED" as const,
             attempt: {
                 id: completedAttempt.id,
                 quizId: completedAttempt.quizId,
@@ -580,255 +553,5 @@ export async function PATCH(
         });
     } catch (error) {
         return handleError(error);
-    }
-}
-
-// Helper function to update user statistics
-async function updateUserStatistics(
-    userId: string,
-    quizId: string,
-    attempt: any,
-    pointsEarned: number
-): Promise<TierProgress> {
-    // Update user streak
-    const user = await prisma.user.findUnique({
-        where: { id: userId },
-        select: {
-            currentStreak: true,
-            longestStreak: true,
-            lastActiveDate: true,
-            totalPoints: true,
-            experienceTier: true,
-        },
-    });
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const lastActive = user?.lastActiveDate ? new Date(user.lastActiveDate) : null;
-    if (lastActive) {
-        lastActive.setHours(0, 0, 0, 0);
-    }
-
-    const previousStreak = user?.currentStreak ?? 0;
-    const previousLongestStreak = user?.longestStreak ?? 0;
-
-    let newStreak = previousStreak;
-    let newLongestStreak = previousLongestStreak;
-
-    if (!lastActive || lastActive.getTime() !== today.getTime()) {
-        if (lastActive) {
-            const yesterday = new Date(today);
-            yesterday.setDate(yesterday.getDate() - 1);
-
-            if (lastActive.getTime() === yesterday.getTime()) {
-                newStreak += 1;
-            } else {
-                newStreak = 1;
-            }
-        } else {
-            newStreak = 1;
-        }
-    }
-
-    newLongestStreak = Math.max(newLongestStreak, newStreak);
-
-    const userUpdateOverrides: Prisma.UserUpdateInput = {
-        currentStreak: newStreak,
-        longestStreak: newLongestStreak,
-        lastActiveDate: new Date(),
-    };
-
-    // Fetch all questions in batch
-    const questionIds = attempt.userAnswers.map((ua: { questionId: string }) => ua.questionId);
-    const questions = await prisma.question.findMany({
-        where: { id: { in: questionIds } },
-        select: { id: true, topicId: true },
-    });
-
-    const questionMap = new Map(questions.map((q) => [q.id, q.topicId]));
-
-    // Group answers by topic for batch processing
-    const topicAnswerMap = new Map<string, { correct: number; total: number; totalTime: number }>();
-
-    for (const userAnswer of attempt.userAnswers) {
-        const topicId = questionMap.get(userAnswer.questionId);
-        if (!topicId) continue;
-
-        const stats = topicAnswerMap.get(topicId) || { correct: 0, total: 0, totalTime: 0 };
-        stats.total++;
-        if (userAnswer.isCorrect) stats.correct++;
-        stats.totalTime += userAnswer.timeSpent;
-        topicAnswerMap.set(topicId, stats);
-    }
-
-    // Fetch existing topic stats in batch
-    const topicIds = Array.from(topicAnswerMap.keys());
-    const existingTopicStats = await prisma.userTopicStats.findMany({
-        where: {
-            userId,
-            topicId: { in: topicIds },
-        },
-    });
-
-    const existingStatsMap = new Map(existingTopicStats.map((s) => [s.topicId, s]));
-
-    // Prepare batch updates and creates
-    const updates = [];
-    const creates = [];
-
-    for (const [topicId, stats] of topicAnswerMap.entries()) {
-        const existing = existingStatsMap.get(topicId);
-
-        if (existing) {
-            const newQuestionsAnswered = existing.questionsAnswered + stats.total;
-            const newQuestionsCorrect = existing.questionsCorrect + stats.correct;
-            const newSuccessRate = (newQuestionsCorrect / newQuestionsAnswered) * 100;
-            const newAverageTime =
-                (existing.averageTime * existing.questionsAnswered + stats.totalTime) /
-                newQuestionsAnswered;
-
-            updates.push(
-                prisma.userTopicStats.update({
-                    where: { id: existing.id },
-                    data: {
-                        questionsAnswered: newQuestionsAnswered,
-                        questionsCorrect: newQuestionsCorrect,
-                        successRate: newSuccessRate,
-                        averageTime: newAverageTime,
-                        lastAnsweredAt: new Date(),
-                    },
-                })
-            );
-        } else {
-            creates.push(
-                prisma.userTopicStats.create({
-                    data: {
-                        userId,
-                        topicId,
-                        questionsAnswered: stats.total,
-                        questionsCorrect: stats.correct,
-                        successRate: (stats.correct / stats.total) * 100,
-                        averageTime: stats.totalTime / stats.total,
-                        lastAnsweredAt: new Date(),
-                    },
-                })
-            );
-        }
-    }
-
-    // Execute all updates and creates in parallel
-    await Promise.all([...updates, ...creates]);
-
-    if (newStreak > previousStreak) {
-        const body =
-            newLongestStreak > previousLongestStreak
-                ? `New personal best! You're on a ${newStreak}-day streak.`
-                : newStreak === 1
-                    ? "Streak started! Come back tomorrow to keep it alive."
-                    : `Your ${newStreak}-day streak is alive. Keep it going!`;
-
-        await createNotification(
-            userId,
-            "STREAK_UPDATED",
-            {
-                streak: newStreak,
-                longestStreak: newLongestStreak,
-            },
-            {
-                push: {
-                    title: "Streak update",
-                    body,
-                    url: "/profile/me",
-                    tag: `streak:${today.toISOString().slice(0, 10)}`,
-                    data: {
-                        streak: newStreak,
-                        longestStreak: newLongestStreak,
-                    },
-                },
-            }
-        );
-    }
-
-    const progression = await applyProgression(
-        userId,
-        pointsEarned,
-        userUpdateOverrides,
-        user
-            ? {
-                totalPoints: user.totalPoints ?? 0,
-                experienceTier: user.experienceTier,
-            }
-            : undefined
-    );
-
-    return progression;
-}
-
-// Helper function to update quiz leaderboard
-async function updateQuizLeaderboard(
-    userId: string,
-    quizId: string,
-    score: number,
-    points: number,
-    averageResponseTime: number,
-    totalTime: number
-) {
-    const existing = await prisma.quizLeaderboard.findUnique({
-        where: {
-            quizId_userId: {
-                quizId,
-                userId,
-            },
-        },
-    });
-
-    if (existing) {
-        const isBetterAttempt =
-            points > existing.bestPoints ||
-            (points === existing.bestPoints &&
-                (existing.averageResponseTime === 0 || averageResponseTime < existing.averageResponseTime));
-
-        if (isBetterAttempt) {
-            await prisma.quizLeaderboard.update({
-                where: { id: existing.id },
-                data: {
-                    bestScore: Math.max(score, existing.bestScore),
-                    bestTime: existing.bestTime === 0 ? totalTime : Math.min(totalTime, existing.bestTime),
-                    bestPoints: points,
-                    averageResponseTime: averageResponseTime,
-                    attempts: { increment: 1 },
-                    // Don't update rank here, it will be calculated on read
-                },
-            });
-        } else {
-            await prisma.quizLeaderboard.update({
-                where: { id: existing.id },
-                data: {
-                    attempts: { increment: 1 },
-                },
-            });
-        }
-    } else {
-        // New entry
-        await prisma.quizLeaderboard.create({
-            data: {
-                quizId,
-                userId,
-                bestScore: score,
-                bestTime: totalTime,
-                bestPoints: points,
-                averageResponseTime,
-                attempts: 1,
-                // rank: 0, // Removed usage as per previous schema change optimization? 
-                // Wait, schema change REMOVED the unique constraint.
-                // But did I remove the 'rank' field itself? 
-                // Checking schema in step 114, rank is still there in QuizLeaderboard (Step 23 showed it).
-                // My optimization in step 52 ADDED "rank: 0" back? 
-                // Step 52 replace content showed: `rank: 0, // Placeholder` added.
-                // So yes, I should include it.
-                rank: 0,
-            },
-        });
     }
 }
