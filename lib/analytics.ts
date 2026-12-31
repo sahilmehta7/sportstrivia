@@ -1,6 +1,7 @@
 import { sendGAEvent } from '@next/third-parties/google';
 
 type EventName =
+    | 'web_vital'
     | 'quiz_start'
     | 'quiz_complete'
     | 'quiz_bookmark'

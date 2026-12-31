@@ -147,10 +147,17 @@ export async function getPublicQuizList(
   };
 }
 
+const railSelect = {
+  id: true, title: true, slug: true, description: true, descriptionImageUrl: true,
+  sport: true, difficulty: true, duration: true, _count: { select: { attempts: true } },
+} satisfies Prisma.QuizSelect;
+
+export type CatalogueQuiz = Prisma.QuizGetPayload<{ select: typeof railSelect }>;
+
 export interface PublicQuizSportRail {
   sport: string;
   total: number;
-  items: PublicQuizListItem[];
+  items: CatalogueQuiz[];
 }
 
 export const PUBLIC_SPORT_RAIL_SIZE = 12;
@@ -186,7 +193,7 @@ export async function getPublicQuizSportRails(now = new Date()): Promise<PublicQ
         where: { AND: [where, { OR: sportConditions }] },
         orderBy: buildQuizOrderBy("createdAt", "desc"),
         take: PUBLIC_SPORT_RAIL_SIZE,
-        select: publicQuizCardSelect,
+        select: railSelect,
       });
       return { sport, total: group.total, items };
     })));

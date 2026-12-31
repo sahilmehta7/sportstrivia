@@ -18,6 +18,9 @@ test("catalogue rails aggregate aliases and use bounded queries with the public 
   expect(rails.map(({ sport, total }) => [sport, total])).toEqual([
     ["American Football", 2], ["Football", 23], ["Mixed", 17],
   ]);
+  const fields = (prisma.quiz.findMany as jest.Mock).mock.calls[0][0].select;
+  expect(fields).not.toHaveProperty("tags");
+  expect(fields._count.select).toEqual({ attempts: true });
   const countWhere = (prisma.quiz.groupBy as jest.Mock).mock.calls[0][0].where;
   expect(countWhere).toMatchObject({ status: "PUBLISHED", isPublished: true, AND: [
     { OR: [{ startTime: null }, { startTime: { lte: now } }] },
