@@ -250,8 +250,21 @@ export async function validateQuiz(input: z.infer<typeof validateQuizSchema>) {
     answer: question.answers.find(answer => answer.isCorrect)!.answerText,
     explanation: question.explanation,
   })), 40_000);
-  return { ...validation, factCheck: report,
-    valid: validation.valid && !report.checks.some(check => check.verdict === "contradicted") };
+  const current = await readQuizRevision(prisma, quiz.id);
+  if (!current || !matchesQuizRevision(current, validation.contentHash)) {
+    throw new ConflictError("The quiz changed during fact checking. Validate the latest revision.");
+  }
+
+  const errors: string[] = [];
+  if (report.status !== "checked") {
+    errors.push("Factual review was unavailable or incomplete. Review the answers manually or retry.");
+  } else {
+    const contradicted = report.checks.filter(check => check.verdict === "contradicted").length;
+    const unverified = report.checks.filter(check => check.verdict === "unverified").length;
+    if (contradicted) errors.push(`Answers contradicted by the review: ${contradicted}.`);
+    if (unverified) errors.push(`Answers without sufficient supporting evidence: ${unverified}.`);
+  }
+  return { ...validation, factCheck: report, errors, valid: errors.length === 0 };
 }
 
 function releaseQuiz(input: Revision, startTime: Date | null) {
