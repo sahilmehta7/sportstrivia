@@ -4,7 +4,7 @@ import { type PublicQuizFilters } from "@/lib/dto/quiz-filters.dto";
 import { Difficulty } from "@prisma/client";
 import { getPublicQuizList } from "@/lib/services/public-quiz.service";
 import { validateSearchQuery } from "@/lib/validations/search.schema";
-import { searchRateLimiter, checkRateLimitStrict } from "@/lib/rate-limit";
+import { searchRateLimiter, checkRateLimit } from "@/lib/rate-limit";
 
 // GET /api/quizzes - List published quizzes with advanced filtering and sorting
 export async function GET(request: NextRequest) {
@@ -14,8 +14,8 @@ export async function GET(request: NextRequest) {
     // Apply rate limiting (only if search query is present)
     const rawSearch = searchParams.get("search");
     if (rawSearch) {
-      const identifier = request.headers.get("x-forwarded-for")?.split(',')[0] || "anonymous";
-      const rateLimitResult = await checkRateLimitStrict(identifier, searchRateLimiter);
+      const identifier = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "anonymous";
+      const rateLimitResult = await checkRateLimit(identifier, searchRateLimiter, { maxRequests: 30, windowMs: 60_000 });
 
       if (!rateLimitResult.success) {
         return new Response(
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
               "X-RateLimit-Limit": rateLimitResult.limit.toString(),
               "X-RateLimit-Remaining": rateLimitResult.remaining.toString(),
               "X-RateLimit-Reset": new Date(rateLimitResult.reset).toISOString(),
-              "Retry-After": Math.ceil((rateLimitResult.reset - Date.now()) / 1000).toString(),
+              "Retry-After": Math.max(1, Math.ceil((rateLimitResult.reset - Date.now()) / 1000)).toString(),
               "Cache-Control": "no-store", // Do not cache rate limit errors
             },
           }

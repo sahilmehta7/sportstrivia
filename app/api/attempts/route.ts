@@ -49,27 +49,6 @@ export async function POST(request: NextRequest) {
       case "expired": throw new BadRequestError("Quiz has ended");
     }
 
-    const attemptLimitResult = await checkAttemptLimit(prisma, {
-      userId: user.id,
-      quiz,
-      isPracticeMode,
-      referenceDate: now,
-    });
-
-    const attemptLimitMetadata = attemptLimitResult
-      ? {
-        max: attemptLimitResult.max,
-        remaining: Math.max(
-          attemptLimitResult.remainingBeforeStart - 1,
-          0
-        ),
-        period: attemptLimitResult.period,
-        resetAt: attemptLimitResult.resetAt
-          ? attemptLimitResult.resetAt.toISOString()
-          : null,
-      }
-      : null;
-
     // Select questions based on selection mode
     let selectedQuestionIds: string[] = [];
 
@@ -103,6 +82,8 @@ export async function POST(request: NextRequest) {
         .map((poolItem: any) => poolItem.questionId);
     }
 
+    selectedQuestionIds = [...new Set(selectedQuestionIds)];
+
     // Randomize question order if configured
     if (quiz.randomizeQuestionOrder) {
       selectedQuestionIds = shuffleArray(selectedQuestionIds as string[]);
@@ -113,13 +94,35 @@ export async function POST(request: NextRequest) {
     }
 
     // Use transaction to ensure atomicity of attempt creation and question fetching
-    const { attempt, questionRecords } = await prisma.$transaction(async (tx) => {
+    const { attempt, questionRecords, attemptLimitMetadata } = await prisma.$transaction(async (tx) => {
+      // Competitive starts for a user must count and insert serially across all instances.
+      if (!isPracticeMode) {
+        const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "User" WHERE id = ${user.id} FOR NO KEY UPDATE`;
+        if (!rows.length) throw new NotFoundError("User not found");
+      }
+      const startedAt = new Date();
+      switch (quizAvailability(quiz, startedAt)) {
+        case "unpublished": throw new BadRequestError("Quiz is not available");
+        case "upcoming": throw new BadRequestError("Quiz has not started yet");
+        case "expired": throw new BadRequestError("Quiz has ended");
+      }
+      const attemptLimitResult = await checkAttemptLimit(tx, {
+        userId: user.id, quiz, isPracticeMode, referenceDate: startedAt,
+      });
+      const attemptLimitMetadata = attemptLimitResult ? {
+        max: attemptLimitResult.max,
+        remaining: Math.max(attemptLimitResult.remainingBeforeStart - 1, 0),
+        period: attemptLimitResult.period,
+        resetAt: attemptLimitResult.resetAt?.toISOString() ?? null,
+      } : null;
+
       // Create quiz attempt
       const attemptResult = (await tx.quizAttempt.create({
         data: {
           userId: user.id,
           quizId: quiz.id,
           selectedQuestionIds,
+          startedAt,
           totalQuestions: selectedQuestionIds.length,
           isPracticeMode,
         },
@@ -164,8 +167,11 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      return { attempt: attemptResult, questionRecords: questionResults };
-    });
+      if (questionResults.length !== selectedQuestionIds.length) {
+        throw new BadRequestError("Quiz questions have changed. Please try again.");
+      }
+      return { attempt: attemptResult, questionRecords: questionResults, attemptLimitMetadata };
+    }, { isolationLevel: "ReadCommitted", timeout: 20_000 });
 
     const questionMap = new Map((questionRecords as any[]).map((record) => [record.id, record]));
 

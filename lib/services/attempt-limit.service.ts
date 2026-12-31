@@ -1,4 +1,4 @@
-import { AttemptResetPeriod, PrismaClient, type Quiz } from "@prisma/client";
+import { AttemptResetPeriod, type Prisma, type Quiz } from "@prisma/client";
 import { AttemptLimitError } from "@/lib/errors";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -57,7 +57,7 @@ export function getNextResetAt(
 }
 
 export async function countUserAttemptsWithinWindow(
-  prisma: PrismaClient,
+  prisma: Pick<Prisma.TransactionClient, "quizAttempt">,
   params: {
     userId: string;
     quizId: string;
@@ -99,7 +99,7 @@ export interface AttemptLimitCheckResult {
 }
 
 export async function getAttemptLimitStatus(
-  prisma: PrismaClient,
+  prisma: Pick<Prisma.TransactionClient, "quizAttempt">,
   params: AttemptLimitCheckParams
 ): Promise<AttemptLimitCheckResult | null> {
   const { userId, quiz, isPracticeMode = false, referenceDate } = params;
@@ -131,7 +131,7 @@ export async function getAttemptLimitStatus(
 }
 
 export async function checkAttemptLimit(
-  prisma: PrismaClient,
+  prisma: Pick<Prisma.TransactionClient, "quizAttempt">,
   params: AttemptLimitCheckParams
 ): Promise<AttemptLimitCheckResult | null> {
   const status = await getAttemptLimitStatus(prisma, params);

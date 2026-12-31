@@ -35,3 +35,14 @@ for (const [route, expectedText, selectors] of cases) {
   doc.defaultView.close();
   console.log(`PASS: server-rendered ${route}`);
 }
+
+// Public search must remain usable when Redis credentials are absent.
+for (const [route, verify] of [
+  ["/api/quizzes?search=World%20Cup", data => assert.ok(data.quizzes.some(quiz => quiz.slug === "world-cup-legends"))],
+  ["/api/search/suggestions", data => assert.ok(Array.isArray(data.suggestions.trending))],
+]) {
+  const response = await fetch(new URL(route, base));
+  assert.equal(response.status, 200, route);
+  verify((await response.json()).data);
+  console.log(`PASS: public API ${route}`);
+}

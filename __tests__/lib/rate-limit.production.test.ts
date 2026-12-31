@@ -67,4 +67,30 @@ describe("rate-limit production behavior", () => {
     expect(first.success).toBe(true);
     expect(second.success).toBe(false);
   });
+  it("does not accept Upstash's fail-open timeout for strict callers", async () => {
+    const mod = await import("@/lib/rate-limit");
+    const limiter = { limit: async () => ({
+      success: true, limit: 0, remaining: 0, reset: 0, reason: "timeout",
+    }) } as any;
+    expect((await mod.checkRateLimitStrict("timeout", limiter)).success).toBe(false);
+  });
+
+  it("keeps search and suggestion fallback budgets independent", async () => {
+    const mod = await import("@/lib/rate-limit");
+    const config = { maxRequests: 1, windowMs: 60000 };
+    expect((await mod.checkRateLimit("same-ip", mod.searchRateLimiter, config)).success).toBe(true);
+    expect((await mod.checkRateLimit("same-ip", mod.searchSuggestionsRateLimiter, config)).success).toBe(true);
+    expect((await mod.checkRateLimit("same-ip", mod.searchRateLimiter, config)).success).toBe(false);
+    expect((await mod.checkRateLimit("same-ip", mod.searchSuggestionsRateLimiter, config)).success).toBe(false);
+  });
+
+  it("uses the public fallback rather than accepting a Redis timeout", async () => {
+    const mod = await import("@/lib/rate-limit");
+    const limiter = { limit: async () => ({
+      success: true, limit: 0, remaining: 0, reset: 0, reason: "timeout",
+    }) } as any;
+    const config = { maxRequests: 1, windowMs: 60000 };
+    expect((await mod.checkRateLimit("timeout", limiter, config)).success).toBe(true);
+    expect((await mod.checkRateLimit("timeout", limiter, config)).success).toBe(false);
+  });
 });

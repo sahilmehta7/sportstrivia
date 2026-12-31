@@ -2,22 +2,24 @@ import { Ratelimit } from "@upstash/ratelimit"
 import { Redis } from "@upstash/redis"
 
 // In-memory rate limit store as fallback when Redis is unavailable
-const inMemoryStore = new Map<string, { count: number; resetAt: number }>();
+type RateLimitEntry = { count: number; resetAt: number };
+const inMemoryStores = new WeakMap<Ratelimit, Map<string, RateLimitEntry>>();
+const MAX_FALLBACK_IDENTIFIERS = 10_000;
 
-// Cleanup old entries periodically (every 5 minutes)
-const CLEANUP_INTERVAL = 5 * 60 * 1000;
-let lastCleanup = Date.now();
+// Cleanup old entries periodically (every minute)
+const CLEANUP_INTERVAL = 60_000;
+const lastCleanupByStore = new WeakMap<Map<string, RateLimitEntry>, number>();
 
-function cleanupInMemoryStore() {
+function cleanupInMemoryStore(store: Map<string, RateLimitEntry>) {
   const now = Date.now();
-  if (now - lastCleanup < CLEANUP_INTERVAL) return;
+  if (now - (lastCleanupByStore.get(store) ?? 0) < CLEANUP_INTERVAL) return;
 
-  for (const [key, value] of inMemoryStore.entries()) {
-    if (value.resetAt < now) {
-      inMemoryStore.delete(key);
+  for (const [key, value] of store.entries()) {
+    if (value.resetAt <= now) {
+      store.delete(key);
     }
   }
-  lastCleanup = now;
+  lastCleanupByStore.set(store, now);
 }
 
 // Check if Redis is configured
@@ -36,28 +38,29 @@ const noOpRateLimiter = {
 } as unknown as Ratelimit;
 
 // In production, force callers into explicit fallback behavior when Redis is unavailable.
-const unavailableRateLimiter = {
+const unavailableRateLimiter = () => ({
   limit: async () => {
     throw new Error("RATE_LIMIT_UNAVAILABLE");
   },
-} as unknown as Ratelimit;
+}) as unknown as Ratelimit;
 
 // Helper to create rate limiters with fallback
-function createRateLimiter(requests: number, window: `${number} ${"s" | "m" | "h" | "d"}`): Ratelimit {
+function createRateLimiter(profile: string, requests: number, window: `${number} ${"s" | "m" | "h" | "d"}`): Ratelimit {
   if (isRedisConfigured()) {
     try {
       return new Ratelimit({
         redis: Redis.fromEnv(),
         limiter: Ratelimit.slidingWindow(requests, window),
-        analytics: true,
+        prefix: `sportstrivia:${process.env.VERCEL_ENV ?? process.env.NODE_ENV}:${profile}`,
+        analytics: false,
       });
     } catch (error) {
       if (process.env.NODE_ENV === "development") {
         console.warn("[rate-limit] Failed to initialize rate limiter, using no-op:", error);
         return noOpRateLimiter;
       }
-      console.error("[rate-limit] Failed to initialize rate limiter in production:", error);
-      return unavailableRateLimiter;
+      console.error("[rate-limit] Failed to initialize rate limiter in production");
+      return unavailableRateLimiter();
     }
   }
 
@@ -66,16 +69,16 @@ function createRateLimiter(requests: number, window: `${number} ${"s" | "m" | "h
     console.warn("[rate-limit] Redis not configured, using no-op rate limiter");
     return noOpRateLimiter;
   }
-  console.error("[rate-limit] Redis not configured in production; enabling fail-safe behavior");
-  return unavailableRateLimiter;
+  if (profile === "search") console.warn("[rate-limit] Redis not configured; public reads use bounded instance-local fallback");
+  return unavailableRateLimiter();
 }
 
 // Create rate limiters for different endpoints
-export const authRateLimiter = createRateLimiter(10, "1 m"); // 10 requests per minute
-export const apiRateLimiter = createRateLimiter(100, "1 m"); // 100 requests per minute
-export const adminRateLimiter = createRateLimiter(50, "1 m"); // 50 requests per minute
-export const searchRateLimiter = createRateLimiter(30, "1 m"); // 30 search requests per minute
-export const searchSuggestionsRateLimiter = createRateLimiter(60, "1 m"); // 60 suggestion requests per minute
+export const authRateLimiter = createRateLimiter("auth", 10, "1 m"); // 10 requests per minute
+export const apiRateLimiter = createRateLimiter("api", 100, "1 m"); // 100 requests per minute
+export const adminRateLimiter = createRateLimiter("admin", 50, "1 m"); // 50 requests per minute
+export const searchRateLimiter = createRateLimiter("search", 30, "1 m"); // 30 search requests per minute
+export const searchSuggestionsRateLimiter = createRateLimiter("searchSuggestions", 60, "1 m"); // 60 suggestion requests per minute
 
 /**
  * Check rate limit with in-memory fallback
@@ -90,7 +93,8 @@ export async function checkRateLimit(
   fallbackConfig?: { maxRequests: number; windowMs: number }
 ): Promise<{ success: boolean; limit: number; remaining: number; reset: number }> {
   try {
-    const { success, limit, remaining, reset } = await limiter.limit(identifier);
+    const { success, limit, remaining, reset, reason } = await limiter.limit(identifier);
+    if (reason === "timeout") throw new Error("RATE_LIMIT_TIMEOUT");
     return { success, limit, remaining, reset };
   } catch (error) {
     // If rate limiting fails (e.g., Redis unavailable)
@@ -101,8 +105,7 @@ export async function checkRateLimit(
     }
 
     // In production, use in-memory fallback to maintain some rate limiting
-    console.warn("[rate-limit] Redis failed, using in-memory fallback:", error);
-    return checkInMemoryRateLimit(identifier, fallbackConfig);
+    return checkInMemoryRateLimit(identifier, limiter, fallbackConfig);
   }
 }
 
@@ -111,20 +114,29 @@ export async function checkRateLimit(
  */
 function checkInMemoryRateLimit(
   identifier: string,
+  limiter: Ratelimit,
   config?: { maxRequests: number; windowMs: number }
 ): { success: boolean; limit: number; remaining: number; reset: number } {
   // Cleanup old entries periodically
-  cleanupInMemoryStore();
+  let store = inMemoryStores.get(limiter);
+  if (!store) {
+    store = new Map();
+    inMemoryStores.set(limiter, store);
+  }
+  cleanupInMemoryStore(store);
 
   const maxRequests = config?.maxRequests ?? 100;
   const windowMs = config?.windowMs ?? 60000;
   const now = Date.now();
 
-  const entry = inMemoryStore.get(identifier);
+  const entry = store.get(identifier);
 
-  if (!entry || entry.resetAt < now) {
+  if (!entry || entry.resetAt <= now) {
+    if (!entry && store.size >= MAX_FALLBACK_IDENTIFIERS) {
+      return { success: false, limit: maxRequests, remaining: 0, reset: now + windowMs };
+    }
     // New window
-    inMemoryStore.set(identifier, { count: 1, resetAt: now + windowMs });
+    store.set(identifier, { count: 1, resetAt: now + windowMs });
     return {
       success: true,
       limit: maxRequests,
@@ -162,10 +174,11 @@ export async function checkRateLimitStrict(
   limiter: Ratelimit
 ): Promise<{ success: boolean; limit: number; remaining: number; reset: number }> {
   try {
-    const { success, limit, remaining, reset } = await limiter.limit(identifier);
+    const { success, limit, remaining, reset, reason } = await limiter.limit(identifier);
+    if (reason === "timeout") throw new Error("RATE_LIMIT_TIMEOUT");
     return { success, limit, remaining, reset };
-  } catch (error) {
-    console.error("[rate-limit] Strict check failed, denying request:", error);
+  } catch {
+    console.error("[rate-limit] Strict check failed, denying request");
     // Fail closed - deny the request if we can't verify rate limit
     return {
       success: false,

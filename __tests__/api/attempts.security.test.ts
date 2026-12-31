@@ -31,6 +31,7 @@ jest.mock("@/lib/utils", () => ({
 var prismaMock: any;
 jest.mock("@/lib/db", () => {
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ id: "user_1" }]),
     quizAttempt: {
       create: jest.fn(),
     },
@@ -126,6 +127,18 @@ describe("attempt API security contracts", () => {
     expect(json.data.questions[0].explanation).toBeUndefined();
     expect(json.data.questions[0].explanationImageUrl).toBeUndefined();
     expect(json.data.questions[0].explanationVideoUrl).toBeUndefined();
+  });
+
+  it("rejects a start if a selected question disappears", async () => {
+    prismaMock.quiz.findUnique.mockResolvedValue({
+      id: "climitquiz000000000000001",
+      isPublished: true, status: "PUBLISHED", questionSelectionMode: "FIXED",
+      questionPool: [{ questionId: "missing", order: 0 }], topicConfigs: [],
+    });
+    prismaMock.__tx.quizAttempt.create.mockResolvedValue({ id: "attempt", totalQuestions: 1 });
+    prismaMock.__tx.question.findMany.mockResolvedValue([]);
+    const response = await POST({ json: async () => ({ quizId: "climitquiz000000000000001" }) } as any);
+    expect(response.status).toBe(400);
   });
 
   it("GET /api/attempts/[id]/next does not return answer keys or explanations", async () => {
