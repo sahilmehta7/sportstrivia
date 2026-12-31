@@ -49,14 +49,18 @@ jest.mock("@/lib/db", () => {
   prismaMock = {
     quizAttempt: {
       findUnique: jest.fn(),
+      update: jest.fn(),
     },
     question: {
       findMany: jest.fn(),
+      update: jest.fn(),
     },
     userAnswer: {
-      createMany: jest.fn(),
+      createManyAndReturn: jest.fn(),
+      update: jest.fn(),
     },
-    $transaction: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(async cb => cb(prismaMock)),
   };
   return { prisma: prismaMock };
 });
@@ -151,22 +155,9 @@ describe("PATCH /api/attempts/[id] idempotency and duplicate handling", () => {
       },
     ]);
 
-    prismaMock.$transaction.mockImplementation(async (cb: any) => {
-      const tx = {
-        userAnswer: { update: jest.fn().mockResolvedValue(null) },
-        quizAttempt: {
-          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-          findUnique: jest.fn().mockResolvedValue({
-            id: "attempt_1",
-            quizId: "quiz_1",
-            score: 100,
-            passed: true,
-            quiz: { slug: "quiz-1" },
-            userAnswers: [],
-          }),
-        },
-      };
-      return cb(tx);
+    prismaMock.userAnswer.createManyAndReturn.mockResolvedValue([{ questionId, isCorrect: true }]);
+    prismaMock.quizAttempt.update.mockResolvedValue({
+      id: "attempt_1", quizId: "quiz_1", score: 100, passed: true, quiz: { slug: "quiz-1" }, userAnswers: [],
     });
 
     const response = await PATCH(
@@ -181,7 +172,7 @@ describe("PATCH /api/attempts/[id] idempotency and duplicate handling", () => {
       { params: Promise.resolve({ id: "attempt_1" }) }
     );
 
-    const createManyCall = prismaMock.userAnswer.createMany.mock.calls[0][0];
+    const createManyCall = prismaMock.userAnswer.createManyAndReturn.mock.calls[0][0];
     expect(createManyCall.data).toHaveLength(1);
     expect(createManyCall.skipDuplicates).toBe(true);
 
@@ -190,75 +181,16 @@ describe("PATCH /api/attempts/[id] idempotency and duplicate handling", () => {
     expect(json.data.completionBonusAwarded).toBeNull();
   });
 
-  it("returns APPLIED status when attempt was already completed by another request", async () => {
-    prismaMock.quizAttempt.findUnique
-      .mockResolvedValueOnce({
-        id: "attempt_2",
-        userId: "user_1",
-        quizId: "quiz_1",
-        startedAt: new Date("2026-02-11T00:00:00.000Z"),
-        completedAt: null,
-        totalQuestions: 1,
-        isPracticeMode: false,
-        selectedQuestionIds: [questionId],
-        quiz: {
-          id: "quiz_1",
-          slug: "quiz-1",
-          passingScore: 70,
-          completionBonus: 0,
-          timePerQuestion: 60,
-          sport: "Basketball",
-          topicConfigs: [{ topicId: "topic_1" }],
-        },
-        userAnswers: [],
-      })
-      .mockResolvedValueOnce({
-        id: "attempt_2",
-        userId: "user_1",
-        quizId: "quiz_1",
-        startedAt: new Date("2026-02-11T00:00:00.000Z"),
-        completedAt: null,
-        totalQuestions: 1,
-        isPracticeMode: false,
-        quiz: {
-          id: "quiz_1",
-          slug: "quiz-1",
-          passingScore: 70,
-          completionBonus: 0,
-          timePerQuestion: 60,
-          sport: "Basketball",
-          topicConfigs: [{ topicId: "topic_1" }],
-        },
-        userAnswers: [],
-      })
-      .mockResolvedValueOnce({
-        id: "attempt_2",
-        quizId: "quiz_1",
-        score: 100,
-        passed: true,
-        quiz: { slug: "quiz-1" },
-      });
-
-    prismaMock.question.findMany.mockResolvedValue([]);
-
-    prismaMock.$transaction.mockImplementation(async (cb: any) => {
-      const tx = {
-        userAnswer: { update: jest.fn().mockResolvedValue(null) },
-        quizAttempt: {
-          updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-          findUnique: jest.fn(),
-        },
-      };
-      return cb(tx);
+  it("returns saved completion without writing again", async () => {
+    prismaMock.quizAttempt.findUnique.mockResolvedValueOnce({
+      id: "attempt_2", userId: "user_1", quizId: "quiz_1",
+      completedAt: new Date(), score: 100, passed: true, quiz: { slug: "quiz-1" },
     });
-
-    const response = await PATCH(
-      { json: jest.fn().mockResolvedValue({ answers: [] }) } as any,
-      { params: Promise.resolve({ id: "attempt_2" }) }
-    );
+    const response = await PATCH({ json: async () => ({ answers: [] }) } as any,
+      { params: Promise.resolve({ id: "attempt_2" }) });
     const json = await response.json();
-
     expect(json.data.bonusStatus).toBe("APPLIED");
-    expect(json.data.completionBonusAwarded).toBeNull();
+    expect(json.data.attempt.score).toBe(100);
+    expect(prismaMock.quizAttempt.update).not.toHaveBeenCalled();
   });
 });

@@ -1,11 +1,10 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { questionsImportSchema } from "@/lib/validations/quiz.schema";
-import { handleError, successResponse, NotFoundError } from "@/lib/errors";
+import { handleError, successResponse } from "@/lib/errors";
 import { generateUniqueSlug } from "@/lib/services/slug.service";
 import {  Difficulty, QuestionType } from "@prisma/client";
-import { syncTopicsFromQuestionPool } from "@/lib/services/quiz-topic-sync.service";
+import { withQuestionPoolWrite } from "@/lib/services/question-pool-writes.service";
 
 export const runtime = 'nodejs';
 export const maxDuration = 60; // seconds
@@ -20,32 +19,16 @@ export async function POST(
         await requireAdmin();
 
         const body = await request.json();
-        console.log('DEBUG: Import Route Body:', JSON.stringify(body, null, 2));
 
         // Validate the input - difficulty normalization happens in the schema
         const validationResult = questionsImportSchema.safeParse(body);
         if (!validationResult.success) {
-            console.error('DEBUG: Import Route Validation Failed:', JSON.stringify(validationResult.error, null, 2));
             throw validationResult.error;
         }
         const { questions } = validationResult.data;
 
-        // Check if quiz exists
-        const existingQuiz = await prisma.quiz.findUnique({
-            where: { id: quizId },
-            include: {
-                _count: {
-                    select: { questionPool: true }
-                }
-            }
-        });
-
-        if (!existingQuiz) {
-            throw new NotFoundError("Quiz not found");
-        }
-
-        // Start transaction
-        const result = await prisma.$transaction(async (tx) => {
+        // Membership, order allocation, question creation and topic counts are one write.
+        const result = await withQuestionPoolWrite(quizId, async (tx) => {
             // Get default topic
             let defaultTopic = await tx.topic.findFirst({
                 where: { slug: "general" },
@@ -98,7 +81,7 @@ export async function POST(
                 if (topicNameMap.has(normalizedName)) continue;
 
                 const topicName = topicUsageMap.get(normalizedName)!;
-                const slug = await generateUniqueSlug(topicName, "topic");
+                const slug = await generateUniqueSlug(topicName, "topic", undefined, tx);
                 const newTopic = await tx.topic.create({
                     data: {
                         name: topicName,
@@ -115,7 +98,10 @@ export async function POST(
             // Create questions and pool entries
             const BATCH_SIZE = 20;
             let createdCount = 0;
-            const currentPoolCount = existingQuiz._count.questionPool;
+            const { _max } = await tx.quizQuestionPool.aggregate({
+                where: { quizId }, _max: { order: true },
+            });
+            const lastOrder = _max.order ?? 0;
 
             for (let i = 0; i < questions.length; i += BATCH_SIZE) {
                 const batch = questions.slice(i, i + BATCH_SIZE);
@@ -142,7 +128,7 @@ export async function POST(
                             },
                         });
 
-                        const order = qData.order ?? (currentPoolCount + i + idx + 1);
+                        const order = qData.order ?? (lastOrder + i + idx + 1);
 
                         await tx.quizQuestionPool.create({
                             data: {
@@ -159,13 +145,7 @@ export async function POST(
             }
 
             return { count: createdCount };
-        }, {
-            maxWait: 30000,
-            timeout: 60000,
-        });
-
-        // Sync topic configurations after transaction completes
-        await syncTopicsFromQuestionPool(quizId);
+        }, { maxWait: 30_000, timeout: 60_000 });
 
         return successResponse({
             message: `Successfully imported ${result.count} questions into the quiz.`,

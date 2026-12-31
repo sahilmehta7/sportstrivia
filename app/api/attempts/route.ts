@@ -5,6 +5,7 @@ import { handleError, successResponse, NotFoundError, BadRequestError } from "@/
 import { z } from "zod";
 import { getTopicIdsWithDescendants } from "@/lib/services/topic.service";
 import { checkAttemptLimit } from "@/lib/services/attempt-limit.service";
+import { quizAvailability } from "@/lib/quiz-availability";
 import { shuffleArray } from "@/lib/utils";
 
 const startAttemptSchema = z.object({
@@ -41,18 +42,11 @@ export async function POST(request: NextRequest) {
       throw new NotFoundError("Quiz not found");
     }
 
-    // Check if quiz is published and available
-    if (!quiz.isPublished || quiz.status !== "PUBLISHED") {
-      throw new BadRequestError("Quiz is not available");
-    }
-
-    // Check time restrictions
     const now = new Date();
-    if (quiz.startTime && quiz.startTime > now) {
-      throw new BadRequestError("Quiz has not started yet");
-    }
-    if (quiz.endTime && quiz.endTime < now) {
-      throw new BadRequestError("Quiz has ended");
+    switch (quizAvailability(quiz, now)) {
+      case "unpublished": throw new BadRequestError("Quiz is not available");
+      case "upcoming": throw new BadRequestError("Quiz has not started yet");
+      case "expired": throw new BadRequestError("Quiz has ended");
     }
 
     const attemptLimitResult = await checkAttemptLimit(prisma, {

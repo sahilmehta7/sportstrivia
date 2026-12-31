@@ -15,10 +15,11 @@ jest.mock("next/server", () => ({
 
 jest.mock("@/lib/db", () => {
     const mockPrisma: any = {
-        quiz: { findUnique: jest.fn() },
+        quiz: { findUniqueOrThrow: jest.fn(), update: jest.fn() },
         topic: { findFirst: jest.fn(), create: jest.fn(), findMany: jest.fn(), upsert: jest.fn() },
         question: { create: jest.fn() },
-        quizQuestionPool: { create: jest.fn() },
+        quizQuestionPool: { create: jest.fn(), aggregate: jest.fn().mockResolvedValue({ _max: { order: null } }) },
+        $queryRaw: jest.fn(),
         quizTopicConfig: { createMany: jest.fn() },
         $transaction: jest.fn((callback) => callback(mockPrisma)),
     };
@@ -52,7 +53,8 @@ describe("/api/admin/quizzes/[id]/import", () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        (prisma.quiz.findUnique as jest.Mock).mockResolvedValue(mockQuiz);
+        (prisma.$queryRaw as jest.Mock).mockResolvedValue([{ id: quizId }]);
+        (prisma.quiz.findUniqueOrThrow as jest.Mock).mockResolvedValue({ ...mockQuiz, questionSelectionMode: "FIXED" });
         (prisma.topic.findFirst as jest.Mock).mockResolvedValue({ id: "topic_general", name: "General" });
         (prisma.topic.findMany as jest.Mock).mockResolvedValue([{ id: "topic_general", name: "General" }]);
         (prisma.topic.create as jest.Mock).mockResolvedValue({ id: "topic_created_default", name: "Created Topic" });
@@ -83,7 +85,7 @@ describe("/api/admin/quizzes/[id]/import", () => {
 
         expect(response.status).toBe(201);
         expect(requireAdmin).toHaveBeenCalled();
-        expect(prisma.quiz.findUnique).toHaveBeenCalled();
+        expect(prisma.quiz.findUniqueOrThrow).toHaveBeenCalled();
         expect(prisma.question.create).toHaveBeenCalled();
         expect(prisma.quizQuestionPool.create).toHaveBeenCalled();
         expect(json.data.importedCount).toBe(1);
@@ -152,14 +154,14 @@ describe("/api/admin/quizzes/[id]/import", () => {
         const response = await POST(createMockRequest(body), { params: Promise.resolve({ id: quizId }) });
         expect(response.status).toBe(201);
 
-        expect(generateUniqueSlug).toHaveBeenCalledWith("Science", "topic");
+        expect(generateUniqueSlug).toHaveBeenCalledWith("Science", "topic", undefined, prisma);
         expect(prisma.topic.create).toHaveBeenCalledWith(expect.objectContaining({
             data: expect.objectContaining({ name: "Science" })
         }));
     });
 
     it("should return 404 if quiz not found", async () => {
-        (prisma.quiz.findUnique as jest.Mock).mockResolvedValue(null);
+        (prisma.$queryRaw as jest.Mock).mockResolvedValue([]);
 
         const body = {
             questions: [

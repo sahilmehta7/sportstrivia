@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { handleError, successResponse, NotFoundError } from "@/lib/errors";
-import { syncTopicsFromQuestionPool } from "@/lib/services/quiz-topic-sync.service";
+import { withQuestionPoolWrite } from "@/lib/services/question-pool-writes.service";
 import { z } from "zod";
 
 const addQuestionSchema = z.object({
@@ -87,73 +87,69 @@ export async function POST(
     const body = await request.json();
     const { questionId, order, points } = addQuestionSchema.parse(body);
 
-    // Check if quiz exists
-    const quiz = await prisma.quiz.findUnique({
-      where: { id },
-    });
-
-    if (!quiz) {
-      throw new NotFoundError("Quiz not found");
-    }
-
-    // Check if question exists
-    const question = await prisma.question.findUnique({
-      where: { id: questionId },
-    });
-
-    if (!question) {
-      throw new NotFoundError("Question not found");
-    }
-
-    // Check if question is already in quiz
-    const existing = await prisma.quizQuestionPool.findUnique({
-      where: {
-        quizId_questionId: {
-          quizId: id,
-          questionId,
-        },
-      },
-    });
-
-    if (existing) {
-      throw new Error("Question is already in this quiz");
-    }
-
-    // Get max order if not specified
-    let finalOrder = order;
-    if (finalOrder === undefined) {
-      const maxOrderEntry = await prisma.quizQuestionPool.findFirst({
-        where: { quizId: id },
-        orderBy: { order: "desc" },
-        select: { order: true },
+    const poolEntry = await withQuestionPoolWrite(id, async tx => {
+      // Check if quiz exists
+      const quiz = await tx.quiz.findUnique({
+        where: { id },
       });
-      finalOrder = (maxOrderEntry?.order || 0) + 1;
-    }
 
-    // Add question to quiz pool
-    const poolEntry = await prisma.quizQuestionPool.create({
-      data: {
-        quizId: id,
-        questionId,
-        order: finalOrder,
-        points,
-      },
-      include: {
-        question: {
-          include: {
-            topic: true,
-            answers: true,
+      if (!quiz) {
+        throw new NotFoundError("Quiz not found");
+      }
+
+      // Check if question exists
+      const question = await tx.question.findUnique({
+        where: { id: questionId },
+      });
+
+      if (!question) {
+        throw new NotFoundError("Question not found");
+      }
+
+      // Check if question is already in quiz
+      const existing = await tx.quizQuestionPool.findUnique({
+        where: {
+          quizId_questionId: {
+            quizId: id,
+            questionId,
           },
         },
-      },
-    });
+      });
 
-    // Sync topics from question pool
-    try {
-      await syncTopicsFromQuestionPool(id);
-    } catch (error) {
-      console.error("Failed to sync topics after adding question:", error);
-    }
+      if (existing) {
+        throw new Error("Question is already in this quiz");
+      }
+
+      // Get max order if not specified
+      let finalOrder = order;
+      if (finalOrder === undefined) {
+        const maxOrderEntry = await tx.quizQuestionPool.findFirst({
+          where: { quizId: id },
+          orderBy: { order: "desc" },
+          select: { order: true },
+        });
+        finalOrder = (maxOrderEntry?.order || 0) + 1;
+      }
+
+      // Add question to quiz pool
+      return tx.quizQuestionPool.create({
+        data: {
+          quizId: id,
+          questionId,
+          order: finalOrder,
+          points,
+        },
+        include: {
+          question: {
+            include: {
+              topic: true,
+              answers: true,
+            },
+          },
+        },
+      });
+
+    });
 
     return successResponse(poolEntry, 201);
   } catch (error) {
@@ -174,7 +170,7 @@ export async function PATCH(
     const { questions } = updateOrderSchema.parse(body);
 
     // Update all questions in a transaction
-    await prisma.$transaction(async (tx) => {
+    await withQuestionPoolWrite(id, async (tx) => {
       for (const q of questions) {
         await tx.quizQuestionPool.updateMany({
           where: {
@@ -187,7 +183,7 @@ export async function PATCH(
           },
         });
       }
-    });
+    }, { membershipChanged: false });
 
     return successResponse({ message: "Question order updated successfully" });
   } catch (error) {
@@ -211,24 +207,20 @@ export async function DELETE(
       throw new Error("Question ID is required");
     }
 
-    // Remove question from quiz pool
-    const deleted = await prisma.quizQuestionPool.deleteMany({
-      where: {
-        quizId: id,
-        questionId,
-      },
+    await withQuestionPoolWrite(id, async tx => {
+      // Remove question from quiz pool
+      const deleted = await tx.quizQuestionPool.deleteMany({
+        where: {
+          quizId: id,
+          questionId,
+        },
+      });
+
+      if (deleted.count === 0) {
+        throw new NotFoundError("Question not found in quiz pool");
+      }
+
     });
-
-    if (deleted.count === 0) {
-      throw new NotFoundError("Question not found in quiz pool");
-    }
-
-    // Sync topics from question pool
-    try {
-      await syncTopicsFromQuestionPool(id);
-    } catch (error) {
-      console.error("Failed to sync topics after removing question:", error);
-    }
 
     return successResponse({ message: "Question removed from quiz" });
   } catch (error) {

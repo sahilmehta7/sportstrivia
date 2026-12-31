@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T04:32:54.577710+00:00",
+  "title": "Design System: Sportstrivia",
+  "extensions": {
+    "shadows": [
+      {
+        "name": "athletic",
+        "value": "0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -1px rgba(0,0,0,.06)",
+        "purpose": "Restrained emphasis"
+      },
+      {
+        "name": "glass",
+        "value": "0 8px 32px rgba(0,0,0,.05)",
+        "purpose": "Subtle elevation"
+      }
+    ],
+    "motion": [
+      {
+        "name": "fast",
+        "value": "150ms"
+      },
+      {
+        "name": "base",
+        "value": "250ms"
+      },
+      {
+        "name": "slow",
+        "value": "400ms"
+      },
+      {
+        "name": "smooth",
+        "value": "cubic-bezier(.4,0,.2,1)"
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      },
+      {
+        "name": "2xl",
+        "value": "1536px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Main action",
+      "html": "<button class=\"ds-button\">Play quiz</button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 24px;border:0;border-radius:2px;font:500 14px/20px Barlow,sans-serif;background:var(--ds-bg,hsl(222 47% 11%));color:var(--ds-fg,hsl(210 40% 98%));transition:all 250ms cubic-bezier(.4,0,.2,1)}.ds-button:hover{opacity:.9}.ds-button:active{transform:scale(.98)}.ds-button:focus-visible{outline:2px solid hsl(222 47% 11%);outline-offset:2px}.ds-button:disabled{opacity:.5}"
+    },
+    {
+      "name": "Accent button",
+      "kind": "button",
+      "refersTo": "button-accent",
+      "description": "Gold action emphasis",
+      "html": "<button class=\"ds-button\">Start challenge</button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 24px;border:0;border-radius:2px;font:500 14px/20px Barlow,sans-serif;background:var(--ds-bg,hsl(222 47% 11%));color:var(--ds-fg,hsl(210 40% 98%));transition:all 250ms cubic-bezier(.4,0,.2,1)}.ds-button:hover{opacity:.9}.ds-button:active{transform:scale(.98)}.ds-button:focus-visible{outline:2px solid hsl(222 47% 11%);outline-offset:2px}.ds-button:disabled{opacity:.5}.ds-button{--ds-bg:hsl(45 93% 47%);--ds-fg:hsl(222 47% 11%)}"
+    },
+    {
+      "name": "Outline button",
+      "kind": "button",
+      "description": "Secondary action",
+      "html": "<button class=\"ds-button\">Browse quizzes</button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:8px 24px;border:0;border-radius:2px;font:500 14px/20px Barlow,sans-serif;background:var(--ds-bg,hsl(222 47% 11%));color:var(--ds-fg,hsl(210 40% 98%));transition:all 250ms cubic-bezier(.4,0,.2,1)}.ds-button:hover{opacity:.9}.ds-button:active{transform:scale(.98)}.ds-button:focus-visible{outline:2px solid hsl(222 47% 11%);outline-offset:2px}.ds-button:disabled{opacity:.5}.ds-button{--ds-bg:transparent;--ds-fg:hsl(222 47% 11%);border:1px solid hsl(214 32% 91%)}.ds-button:hover{background:hsl(210 20% 94%)}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Bordered content grouping",
+      "html": "<article class=\"ds-card\"><strong>Football history</strong><p>Test your sporting knowledge.</p></article>",
+      "css": ".ds-card{font:16px/24px Barlow,sans-serif;background:hsl(0 0% 100%);color:hsl(222 47% 11%);border:1px solid hsl(214 32% 91%);border-radius:8px;padding:16px;box-shadow:0 1px 2px rgba(0,0,0,.05)}.ds-card strong{font-size:20px}"
+    },
+    {
+      "name": "Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Default search or form input",
+      "html": "<label class=\"ds-label\">Search<input class=\"ds-input\" placeholder=\"Search quizzes\"></label>",
+      "css": ".ds-label{display:flex;flex-direction:column;gap:4px;font:500 14px/20px Barlow,sans-serif}.ds-input{box-sizing:border-box;width:100%;height:48px;background:hsl(214 32% 91%);color:hsl(222 47% 11%);border:1px solid hsl(214 32% 91%);border-radius:4px;padding:8px 12px;font:400 16px/24px Barlow,sans-serif}.ds-input:focus-visible{outline:2px solid hsl(222 47% 11%);outline-offset:2px}.ds-input:disabled{opacity:.5}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Sporting Editorial",
+    "overview": "**Creative North Star: \"The Sporting Editorial\"** (a name for the existing direction, not a rebrand).\n\nThe sports page should feel like a well-edited sporting publication: confident typography, meaningful photography, clear hierarchy and restrained athletic energy. Preserve the current logo, Barlow families, navy/white surfaces, and gold accents. Discovery and reading put content first; gameplay and admin prioritize task completion.\n\n**Key Characteristics:**\n- Editorial hierarchy, not decorative chrome.\n- High-contrast light and dark themes; gold used purposefully.\n- Clear calls to action and truthful content states.",
+    "keyCharacteristics": [
+      "Editorial hierarchy, not decorative chrome.",
+      "High-contrast light and dark themes; gold used purposefully.",
+      "Clear calls to action and truthful content states."
+    ],
+    "rules": [],
+    "dos": [
+      "Do use semantic tokens, actual sports imagery with appropriate alt text, visible focus and reduced motion.",
+      "Do review 360/390/768/1440 widths, both themes, 200% zoom, keyboard and screen reader; measure contrast and performance.",
+      "Do make discovery, gameplay, results and editorial workflows truthful and directly actionable."
+    ],
+    "donts": [
+      "Don't fabricate ratings, verification, popularity or resumability; don't rely on badge clutter.",
+      "Don't use a blanket grayscale treatment, hover-only controls or a replacement brand world.",
+      "Don't mistake an isolated screenshot or Doctor result for accessibility conformance."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "c3492a2a9060ddb7ec685933c2f84ff6fe792da3529edae8b9b40f09ad2e933d"
+  }
+}

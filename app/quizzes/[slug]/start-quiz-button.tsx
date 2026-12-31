@@ -1,3 +1,4 @@
+import { quizAvailability } from "@/lib/quiz-availability";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,11 +30,12 @@ export function StartQuizButton({ quiz, isSignedIn, now, attemptLimit, bestAttem
   let href = playPath;
   let label = "Play quiz";
 
-  if (!quiz.isPublished || quiz.status !== "PUBLISHED") {
+  const availability = quizAvailability(quiz, now);
+  if (availability === "unpublished") {
     message = "This quiz is not published.";
-  } else if (quiz.startTime && new Date(quiz.startTime) > now) {
+  } else if (availability === "upcoming" && quiz.startTime) {
     message = `Opens ${dateTime.format(new Date(quiz.startTime))} UTC.`;
-  } else if (quiz.endTime && new Date(quiz.endTime) < now) {
+  } else if (availability === "expired") {
     message = "This quiz has ended.";
   } else if (attemptLimit?.isLimitReached) {
     message = attemptLimit.resetAt

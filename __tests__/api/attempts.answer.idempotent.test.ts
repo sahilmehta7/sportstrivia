@@ -18,6 +18,8 @@ jest.mock("@/lib/auth-helpers", () => ({
 var prismaMock: any;
 jest.mock("@/lib/db", () => {
   prismaMock = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(async cb => cb(prismaMock)),
     quizAttempt: { findUnique: jest.fn() },
     userAnswer: {
       findUnique: jest.fn(),
@@ -77,41 +79,20 @@ describe("PUT /api/attempts/[id]/answer idempotency", () => {
     expect(prismaMock.question.update).not.toHaveBeenCalled();
   });
 
-  it("returns idempotent success on unique-conflict race", async () => {
+  it("persists a new answer and returns the saved outcome on a retry", async () => {
     prismaMock.userAnswer.findUnique
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({
-        attemptId: "attempt_1",
-        questionId,
-        isCorrect: true,
-        wasSkipped: false,
-      });
-
+      .mockResolvedValueOnce({ attemptId: "attempt_1", questionId, isCorrect: true, wasSkipped: false });
     prismaMock.question.findUnique.mockResolvedValue({
-      id: questionId,
-      answers: [
-        { id: answerId, isCorrect: true },
-        { id: "a2", isCorrect: false },
-      ],
+      id: questionId, answers: [{ id: answerId, isCorrect: true }],
     });
-
-    const raceError = Object.assign(new Error("duplicate key"), { code: "P2002" });
-    prismaMock.userAnswer.create.mockRejectedValue(raceError);
-
-    const response = await PUT(
-      {
-        json: jest.fn().mockResolvedValue({
-          questionId,
-          answerId,
-          timeSpent: 12,
-        }),
-      } as any,
-      { params: Promise.resolve({ id: "attempt_1" }) }
-    );
-
-    const json = await response.json();
-    expect(response.status).toBe(200);
-    expect(json.data.alreadySubmitted).toBe(true);
-    expect(prismaMock.question.update).not.toHaveBeenCalled();
+    const request = { json: async () => ({ questionId, answerId, timeSpent: 12 }) } as any;
+    const params = { params: Promise.resolve({ id: "attempt_1" }) };
+    const first = await PUT(request, params);
+    expect((await first.json()).data).toMatchObject({ isCorrect: true, alreadySubmitted: false });
+    const retry = await PUT(request, params);
+    expect((await retry.json()).data).toMatchObject({ isCorrect: true, alreadySubmitted: true });
+    expect(prismaMock.userAnswer.create).toHaveBeenCalledTimes(1);
+    expect(prismaMock.question.update).toHaveBeenCalledTimes(1);
   });
 });

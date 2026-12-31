@@ -94,3 +94,14 @@ jobs:
           npx prisma db push
           npm test -- --runInBand --runTestsByPath tests/mcp-quiz-lifecycle-postgres.integration.test.ts
       - run: npx tsc --noEmit
+      - name: Verify quiz write integrity against native PostgreSQL
+        env:
+          RUN_QUIZ_INTEGRITY_POSTGRES_TEST: "1"
+          QUIZ_INTEGRITY_NATIVE_POSTGRES: "1"
+          DB_MAX_CONNECTIONS: "4"
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE sportstrivia_integrity'
+          export DATABASE_URL="${DATABASE_URL%/*}/sportstrivia_integrity"
+          export DIRECT_URL="$DATABASE_URL"
+          npx prisma db push
+          npm test -- --runInBand --runTestsByPath tests/quiz-integrity-postgres.integration.test.ts

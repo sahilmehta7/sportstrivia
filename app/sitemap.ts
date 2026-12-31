@@ -1,3 +1,4 @@
+import { publishedQuizWhere } from "@/lib/quiz-availability";
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
 import { getCanonicalUrl } from "@/lib/next-seo-config";
@@ -6,7 +7,7 @@ export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Never replace a valid sitemap with a partial one after a database error.
-  const published = { isPublished: true, status: "PUBLISHED" as const };
+  const published = publishedQuizWhere;
   const select = { slug: true, updatedAt: true } as const;
   const [quizzes, topics, grids, collections] = await Promise.all([
     prisma.quiz.findMany({ where: published, select }),
