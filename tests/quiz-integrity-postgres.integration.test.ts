@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { listUserInProgressCollections, startOrResumeCollection } from "@/lib/services/collection.service";
+import { PUT as editQuiz } from "@/app/api/admin/quizzes/[id]/route";
 import type { NextRequest } from "next/server";
 import { recoverEffects } from "@/lib/services/completion-recovery.service";
 import { prisma } from "@/lib/db";
@@ -97,6 +98,22 @@ suite("quiz persistence integrity", () => {
     expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
     expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
   });
+  test("admin schedule edits validate retained dates and clear only explicit nulls", async () => {
+    const startTime = new Date("2030-02-01T10:00:25Z");
+    const endTime = new Date("2030-02-01T12:00:00Z");
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Schedule", slug: "integrity-edit-time", startTime, endTime, answersRevealTime: endTime,
+    } });
+    const edit = (body: unknown) => editQuiz(request(body), params(quiz.id));
+    expect((await edit({ endTime: "2030-02-01T10:00" })).status).toBe(400);
+    expect((await edit({ startTime: "2030-02-01T17:30:00+05:30" })).status).toBe(400);
+    expect((await edit({ endTime: "2030-02-30T12:00" })).status).toBe(400);
+    expect((await edit({ endTime: null, answersRevealTime: null })).status).toBe(200);
+    expect(await prisma.quiz.findUnique({ where: { id: quiz.id } })).toMatchObject({
+      startTime, endTime: null, answersRevealTime: null,
+    });
+  });
+
   test("a newly opened quiz returns a completed collection to the player's queue", async () => {
     const viewer = await prisma.user.create({ data: { email: "collection-viewer@example.test" } });
     const later = await limitedQuiz("collection-later");

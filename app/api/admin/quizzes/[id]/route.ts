@@ -1,9 +1,10 @@
+import { parseQuizSchedule } from "@/lib/validations/quiz-schedule";
 import { NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { quizUpdateSchema } from "@/lib/validations/quiz.schema";
-import { handleError, successResponse, NotFoundError } from "@/lib/errors";
+import { handleError, successResponse, ConflictError, NotFoundError } from "@/lib/errors";
 import { generateUniqueSlug } from "@/lib/seo-utils";
 import {
   AttemptResetPeriod as PrismaAttemptResetPeriod,
@@ -86,15 +87,6 @@ export async function PUT(
 
     const body = await request.json();
 
-    // Debug: Log the datetime fields
-    console.log("Datetime fields received:", {
-      startTime: body.startTime,
-      endTime: body.endTime,
-      answersRevealTime: body.answersRevealTime,
-    });
-
-    // Convert null values and empty strings to undefined for optional fields
-    // Especially important for datetime fields which fail validation with empty strings
     const cleanedBody = Object.fromEntries(
       Object.entries(body).map(([key, value]) => {
         if (key === "maxAttemptsPerUser") {
@@ -135,12 +127,6 @@ export async function PUT(
       })
     );
 
-    console.log("Cleaned datetime fields:", {
-      startTime: cleanedBody.startTime,
-      endTime: cleanedBody.endTime,
-      answersRevealTime: cleanedBody.answersRevealTime,
-    });
-
     const validatedData = quizUpdateSchema.parse(cleanedBody) as any;
 
     // Check if quiz exists
@@ -168,15 +154,8 @@ export async function PUT(
       slug,
     };
 
-    if (validatedData.startTime) {
-      updateData.startTime = new Date(validatedData.startTime);
-    }
-    if (validatedData.endTime) {
-      updateData.endTime = new Date(validatedData.endTime);
-    }
-    if (validatedData.answersRevealTime) {
-      updateData.answersRevealTime = new Date(validatedData.answersRevealTime);
-    }
+    Object.assign(updateData, parseQuizSchedule(body, existingQuiz));
+    const where = { id, startTime: existingQuiz.startTime, endTime: existingQuiz.endTime };
 
     const nextRecurringType =
       validatedData.recurringType ?? existingQuiz.recurringType ?? RecurringType.NONE;
@@ -254,7 +233,7 @@ export async function PUT(
       const finalQuiz = await prisma.$transaction(async (tx) => {
         // 1. Update the quiz metadata first
         const updatedQuiz = await tx.quiz.update({
-          where: { id },
+          where,
           data: updateData,
         });
 
@@ -305,7 +284,7 @@ export async function PUT(
     }
 
     const quiz = await prisma.quiz.update({
-      where: { id },
+      where,
       data: updateData,
       include: {
         _count: {
@@ -324,6 +303,9 @@ export async function PUT(
 
     return successResponse(quiz);
   } catch (error) {
+    if ((error as { code?: string })?.code === "P2025") {
+      return handleError(new ConflictError("The quiz changed. Reload before saving again."));
+    }
     return handleError(error);
   }
 }
