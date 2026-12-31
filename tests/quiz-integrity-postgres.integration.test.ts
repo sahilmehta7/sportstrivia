@@ -12,7 +12,7 @@ import { POST as startAttempt } from "@/app/api/attempts/route";
 import { PUT } from "@/app/api/attempts/[id]/answer/route";
 import { POST as submitText } from "@/app/api/attempts/[id]/answers/text/route";
 import { PATCH as complete } from "@/app/api/attempts/[id]/route";
-import { DELETE as removeTopic } from "@/app/api/admin/quizzes/[id]/topics/route";
+import { DELETE as removeTopic, PATCH as editTopic } from "@/app/api/admin/quizzes/[id]/topics/route";
 import { DELETE as removePool } from "@/app/api/admin/quizzes/[id]/questions/[poolId]/route";
 import { POST as importPool } from "@/app/api/admin/quizzes/[id]/import/route";
 import { POST as addPool } from "@/app/api/admin/quizzes/[id]/questions/route";
@@ -142,6 +142,55 @@ suite("quiz persistence integrity", () => {
     expect(results.map(result => result.status).sort()).toEqual([200, 400]);
     const saved = await prisma.quiz.findUniqueOrThrow({ where: { id: quiz.id }, include: { questionPool: true } });
     expect(saved.questionPool).toHaveLength(saved.isPublished ? 1 : 0);
+  });
+
+  test("a live topic edit rolls back when the new difficulty has no eligible questions", async () => {
+    const topic = await prisma.topic.create({ data: { name: "Level check", slug: "level-check" } });
+    await prisma.question.create({ data: {
+      topicId: topic.id, questionText: "Which team?", difficulty: "EASY",
+      answers: { create: [{ answerText: "Arsenal", isCorrect: true }, { answerText: "Chelsea", isCorrect: false }] },
+    } });
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Levels", slug: "level-integrity", questionSelectionMode: "TOPIC_RANDOM",
+      status: "PUBLISHED", isPublished: true,
+      topicConfigs: { create: { topicId: topic.id, difficulty: "EASY", questionCount: 1 } },
+    }, include: { topicConfigs: true } });
+    const id = quiz.topicConfigs[0].id;
+    const result = await editTopic({
+      url: "https://example.test/?configId=" + id, json: async () => ({ difficulty: "HARD" }),
+    } as unknown as NextRequest, params(quiz.id));
+    expect(result.status).toBe(400);
+    expect(await prisma.quizTopicConfig.findUnique({ where: { id } })).toMatchObject({ difficulty: "EASY" });
+  });
+
+  test("topic selection fills overlapping quotas and rejects an exhausted pool without charging an attempt", async () => {
+    const root = await prisma.topic.create({ data: { name: "Selection root", slug: "selection-root" } });
+    const child = await prisma.topic.create({ data: { name: "Selection child", slug: "selection-child", parentId: root.id } });
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Selection", slug: "selection-integrity", questionSelectionMode: "TOPIC_RANDOM",
+      topicConfigs: { create: [root, child].map(topic => ({ topicId: topic.id, difficulty: "MEDIUM", questionCount: 1 })) },
+    } });
+    const add = (topicId: string, choices: string[], type: "MULTIPLE_CHOICE" | "FILL_BLANK" = "MULTIPLE_CHOICE") =>
+      prisma.question.create({ data: {
+        topicId, type, questionText: "Team " + choices[0],
+        answers: { create: choices.map((answerText, i) => ({ answerText, isCorrect: i === 0 })) },
+      } });
+    await add(child.id, ["Alias", "Grid"], "FILL_BLANK");
+    await add(child.id, ["City", " CITY "]);
+    await add(child.id, ["Alone"]);
+    const publish = () => editQuiz(request({ status: "PUBLISHED", isPublished: true }), params(quiz.id));
+    expect((await publish()).status).toBe(400);
+    const narrow = await add(child.id, ["United", "City"]);
+    const broad = await add(root.id, ["Arsenal", "Chelsea"]);
+    expect((await publish()).status).toBe(200);
+    const play = () => startAttempt(request({ quizId: quiz.id }));
+    const ids = async () => (await (await play()).json()).data.questions.map((q: { id: string }) => q.id);
+    expect((await ids()).sort()).toEqual([narrow.id, broad.id].sort());
+    await prisma.question.delete({ where: { id: broad.id } });
+    expect(await ids()).toEqual([narrow.id]);
+    await prisma.question.delete({ where: { id: narrow.id } });
+    expect((await play()).status).toBe(400);
+    expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id } })).toBe(2);
   });
 
   test("publication rejects a legacy multiple-choice question with one option", async () => {

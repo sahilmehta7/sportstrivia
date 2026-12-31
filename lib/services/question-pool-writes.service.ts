@@ -1,3 +1,4 @@
+import { selectTopicQuestions } from "@/lib/services/topic-question-selection";
 import { distinctChoices, singleCorrectAnswer } from "@/lib/validations/answer-choices";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -23,7 +24,12 @@ export async function assertLiveQuizSource(tx: Prisma.TransactionClient, quizId:
   }
 
   const grid = quiz.playMode === "GRID_3X3";
-  if (!grid && quiz.questionSelectionMode === "TOPIC_RANDOM") return;
+  if (!grid && quiz.questionSelectionMode === "TOPIC_RANDOM") {
+    if (!(await selectTopicQuestions(tx, quizId, true)).length) {
+      throw new BadRequestError("No playable questions match the configured topics and difficulties.");
+    }
+    return;
+  }
   const entries = await tx.quizQuestionPool.findMany({
     where: { quizId, ...(grid ? {} : { question: { type: "MULTIPLE_CHOICE" } }) },
     select: { question: { select: {

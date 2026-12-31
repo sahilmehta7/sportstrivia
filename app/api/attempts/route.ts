@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/auth-helpers";
 import { handleError, successResponse, NotFoundError, BadRequestError } from "@/lib/errors";
 import { z } from "zod";
-import { getTopicIdsWithDescendants } from "@/lib/services/topic.service";
+import { playableTopicQuestion, selectTopicQuestions } from "@/lib/services/topic-question-selection";
 import { draftLifetime } from "@/lib/quiz-draft";
 import { checkAttemptLimit, getAttemptWindowStart } from "@/lib/services/attempt-limit.service";
 import { quizAvailability } from "@/lib/quiz-availability";
@@ -51,7 +51,6 @@ export async function POST(request: NextRequest) {
           },
           orderBy: { order: "asc" },
         },
-        topicConfigs: true,
       },
     })) as any;
 
@@ -93,23 +92,7 @@ export async function POST(request: NextRequest) {
       // Use all questions in order
       selectedQuestionIds = quiz.questionPool.map((qp: any) => qp.questionId);
     } else if (quiz.questionSelectionMode === "TOPIC_RANDOM") {
-      const questionsByTopic = await Promise.all(
-        quiz.topicConfigs.map(async (config: any) => {
-          const topicIds = await getTopicIdsWithDescendants(config.topicId);
-
-          const allQuestions = await prisma.question.findMany({
-            where: {
-              topicId: { in: topicIds },
-              difficulty: config.difficulty,
-            },
-            select: { id: true },
-          });
-
-          return shuffleArray(allQuestions).slice(0, config.questionCount);
-        })
-      );
-
-      selectedQuestionIds = questionsByTopic.flat().map((question) => question.id);
+      selectedQuestionIds = await selectTopicQuestions(prisma, quizId);
     } else if (quiz.questionSelectionMode === "POOL_RANDOM") {
       const poolSize = quiz.questionPool.length;
       const selectCount = quiz.questionCount || poolSize;
@@ -189,7 +172,9 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      if (questionResults.length !== selectedQuestionIds.length) {
+      if (questionResults.length !== selectedQuestionIds.length ||
+          (quiz.questionSelectionMode === "TOPIC_RANDOM" && !isGridMode &&
+            questionResults.some(question => !playableTopicQuestion(question)))) {
         throw new BadRequestError("Quiz questions have changed. Please try again.");
       }
       return { attempt: attemptResult, questionRecords: questionResults, attemptLimitMetadata };
