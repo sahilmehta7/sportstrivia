@@ -4,6 +4,7 @@ jest.mock("@/lib/db", () => {
   const prisma = {
     quiz: {
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       update: jest.fn(),
     },
     $transaction: jest.fn(),
@@ -36,6 +37,10 @@ import { revalidatePath } from "next/cache";
 describe("PUT /api/admin/quizzes/[id] sitemap invalidation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (prisma.$transaction as jest.Mock).mockImplementation(callback => callback(prisma));
+    (prisma.quiz.findUniqueOrThrow as jest.Mock).mockResolvedValue({
+      isPublished: true, status: "PUBLISHED", questionSelectionMode: "FIXED", _count: { questionPool: 1 },
+    });
     (requireAdmin as jest.Mock).mockResolvedValue({ id: "admin_1" });
     (prisma.quiz.findUnique as jest.Mock).mockResolvedValue({
       id: "quiz_1",
@@ -52,7 +57,7 @@ describe("PUT /api/admin/quizzes/[id] sitemap invalidation", () => {
       slug: "old-slug",
       isPublished: true,
       status: "PUBLISHED",
-      _count: { questionPool: 0, attempts: 0 },
+      _count: { questionPool: 1, attempts: 0 },
     });
   });
 
@@ -88,7 +93,7 @@ describe("PUT /api/admin/quizzes/[id] sitemap invalidation", () => {
       slug: "same-slug",
       isPublished: true,
       status: "PUBLISHED",
-      _count: { questionPool: 0, attempts: 0 },
+      _count: { questionPool: 1, attempts: 0 },
     });
     (quizUpdateSchema.parse as jest.Mock).mockReturnValue({
       description: "metadata-only update",

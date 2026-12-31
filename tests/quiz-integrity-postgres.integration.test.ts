@@ -11,10 +11,12 @@ import { POST as startAttempt } from "@/app/api/attempts/route";
 import { PUT } from "@/app/api/attempts/[id]/answer/route";
 import { POST as submitText } from "@/app/api/attempts/[id]/answers/text/route";
 import { PATCH as complete } from "@/app/api/attempts/[id]/route";
+import { DELETE as removeTopic } from "@/app/api/admin/quizzes/[id]/topics/route";
 import { DELETE as removePool } from "@/app/api/admin/quizzes/[id]/questions/[poolId]/route";
 import { POST as importPool } from "@/app/api/admin/quizzes/[id]/import/route";
 import { POST as addPool } from "@/app/api/admin/quizzes/[id]/questions/route";
 
+jest.mock("next/cache", () => ({ ...jest.requireActual("next/cache"), revalidatePath: jest.fn() }));
 jest.mock("@/lib/auth-helpers", () => ({ requireAuth: jest.fn(), requireAdmin: jest.fn() }));
 // Next's after() requires a request lifecycle. Keep it out of the database contract test.
 jest.mock("next/server", () => ({ ...jest.requireActual("next/server"), after: jest.fn() }));
@@ -98,6 +100,49 @@ suite("quiz persistence integrity", () => {
     expect((await startAttempt(request({ quizId: quiz.id, isPracticeMode: true }))).status).toBe(201);
     expect(await prisma.quizAttempt.count({ where: { quizId: quiz.id, isPracticeMode: false } })).toBe(1);
   });
+  test.each(["FIXED", "POOL_RANDOM", "TOPIC_RANDOM"] as const)("rejects publishing an empty %s quiz without changing its draft", async mode => {
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Empty", slug: "empty-" + mode, questionSelectionMode: mode,
+    } });
+    const result = await editQuiz(request({ status: "PUBLISHED", isPublished: true }), params(quiz.id));
+    expect(result.status).toBe(400);
+    expect(await prisma.quiz.findUnique({ where: { id: quiz.id } })).toMatchObject({ isPublished: false, status: "DRAFT" });
+  });
+
+  test("rejects removal of the last live question and preserves its membership", async () => {
+    const quiz = await limitedQuiz("integrity-last-live");
+    const entry = await prisma.quizQuestionPool.findFirstOrThrow({ where: { quizId: quiz.id } });
+    const result = await removePool(request({}), { params: Promise.resolve({ id: quiz.id, poolId: entry.id }) });
+    expect(result.status).toBe(400);
+    expect(await prisma.quizQuestionPool.count({ where: { quizId: quiz.id } })).toBe(1);
+  });
+
+  test("a live topic quiz retains its last configuration", async () => {
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Topic", slug: "integrity-live-topic", isPublished: true, status: "PUBLISHED",
+      questionSelectionMode: "TOPIC_RANDOM",
+      topicConfigs: { create: { topicId, difficulty: "MEDIUM", questionCount: 1 } },
+    }, include: { topicConfigs: true } });
+    const configId = quiz.topicConfigs[0].id;
+    const result = await removeTopic({ url: "https://example.test/?configId=" + configId } as NextRequest, params(quiz.id));
+    expect(result.status).toBe(400);
+    expect(await prisma.quizTopicConfig.count({ where: { quizId: quiz.id } })).toBe(1);
+  });
+
+  native("publishing and removing the final question cannot both succeed", async () => {
+    const quiz = await prisma.quiz.create({ data: {
+      title: "Publish race", slug: "integrity-publish-race", status: "DRAFT", isPublished: false,
+      questionPool: { create: { questionId } },
+    }, include: { questionPool: true } });
+    const results = await Promise.all([
+      editQuiz(request({ status: "PUBLISHED", isPublished: true }), params(quiz.id)),
+      removePool(request({}), { params: Promise.resolve({ id: quiz.id, poolId: quiz.questionPool[0].id }) }),
+    ]);
+    expect(results.map(result => result.status).sort()).toEqual([200, 400]);
+    const saved = await prisma.quiz.findUniqueOrThrow({ where: { id: quiz.id }, include: { questionPool: true } });
+    expect(saved.questionPool).toHaveLength(saved.isPublished ? 1 : 0);
+  });
+
   test("admin schedule edits validate retained dates and clear only explicit nulls", async () => {
     const startTime = new Date("2030-02-01T10:00:25Z");
     const endTime = new Date("2030-02-01T12:00:00Z");

@@ -1,10 +1,9 @@
 import { parseQuizSchedule } from "@/lib/validations/quiz-schedule";
 import { NextRequest } from "next/server";
-import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
 import { quizSchema } from "@/lib/validations/quiz.schema";
-import { handleError, successResponse } from "@/lib/errors";
+import { BadRequestError, handleError, successResponse } from "@/lib/errors";
 import { generateUniqueSlug } from "@/lib/services/slug.service";
 import {
   type QuizListFilters,
@@ -122,6 +121,9 @@ export async function POST(request: NextRequest) {
     );
     
     const validatedData = quizSchema.parse(cleanedBody);
+    if (validatedData.isPublished || validatedData.status === "PUBLISHED") {
+      throw new BadRequestError("Create a draft or review quiz first, then add questions before publishing.");
+    }
 
     // If completionBonus not provided or zero, derive a default = 100 x question count
     // For new quizzes, we only have questionCount (POOL_RANDOM) or explicit; otherwise leave 0
@@ -176,10 +178,6 @@ export async function POST(request: NextRequest) {
         },
       },
     });
-
-    if (quiz.isPublished && quiz.status === "PUBLISHED") {
-      revalidatePath("/sitemap.xml");
-    }
 
     return successResponse(quiz, 201);
   } catch (error) {

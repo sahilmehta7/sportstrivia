@@ -44,23 +44,11 @@ describe("POST /api/admin/quizzes sitemap invalidation", () => {
     (generateUniqueSlug as jest.Mock).mockResolvedValue("quiz-title");
   });
 
-  it("invalidates sitemap when creating a published quiz", async () => {
-    (prisma.quiz.create as jest.Mock).mockResolvedValue({
-      id: "quiz_1",
-      slug: "quiz-title",
-      status: "PUBLISHED",
-      isPublished: true,
-      _count: { questionPool: 0 },
-    });
-
-    const request = { json: jest.fn().mockResolvedValue({}) } as any;
-    const response = await POST(request);
-    const body = await response.json();
-
-    expect(response.status).toBe(201);
-    expect(body.success).toBe(true);
-    expect(revalidatePath).toHaveBeenCalledWith("/sitemap.xml");
-    expect(revalidatePath).toHaveBeenCalledTimes(1);
+  it("requires a draft or review before attaching questions", async () => {
+    const response = await POST({ json: jest.fn().mockResolvedValue({}) } as any);
+    expect(response.status).toBe(400);
+    expect(prisma.quiz.create).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("does not invalidate sitemap when creating an unpublished quiz", async () => {

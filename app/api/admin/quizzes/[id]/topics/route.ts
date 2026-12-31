@@ -1,3 +1,4 @@
+import { withQuestionPoolWrite } from "@/lib/services/question-pool-writes.service";
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAdmin } from "@/lib/auth-helpers";
@@ -203,19 +204,10 @@ export async function DELETE(
       throw new BadRequestError("Config ID is required");
     }
 
-    // Check if config exists
-    const config = await prisma.quizTopicConfig.findUnique({
-      where: { id: configId },
-    });
-
-    if (!config || config.quizId !== id) {
-      throw new NotFoundError("Topic configuration not found");
-    }
-
-    // Delete configuration
-    await prisma.quizTopicConfig.delete({
-      where: { id: configId },
-    });
+    await withQuestionPoolWrite(id, async tx => {
+      const deleted = await tx.quizTopicConfig.deleteMany({ where: { id: configId, quizId: id } });
+      if (!deleted.count) throw new NotFoundError("Topic configuration not found");
+    }, { membershipChanged: false });
 
     return successResponse({ message: "Topic configuration removed" });
   } catch (error) {
