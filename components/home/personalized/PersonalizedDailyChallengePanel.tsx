@@ -1,53 +1,54 @@
 import Link from "next/link";
-import { ArrowRight, Trophy } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import type { PersonalizedHomeDailyChallenge } from "@/types/personalized-home";
-import { getChipStyles, getGradientText, getSurfaceStyles } from "@/lib/showcase-theme";
-import { cn } from "@/lib/utils";
 
 type PersonalizedDailyChallengePanelProps = {
-  challenge: PersonalizedHomeDailyChallenge;
+  challenge: PersonalizedHomeDailyChallenge | null;
 };
 
 export function PersonalizedDailyChallengePanel({ challenge }: PersonalizedDailyChallengePanelProps) {
-  const statusLabel = challenge.isCompleted ? "Completed" : "Live";
-  const actionLabel = challenge.isCompleted ? "View Result" : "Play Now";
+  if (!challenge) {
+    return (
+      <section className="surface-public p-4 sm:p-5" aria-label="Daily challenge">
+        <h2 className="text-xl font-bold">Daily challenge</h2>
+        <p className="mt-1 text-sm text-muted-foreground">No puzzle is available today yet.</p>
+      </section>
+    );
+  }
+
+  const guessesUsed = challenge.guessCount ?? 0;
+  let actionLabel = "Play now";
+  let statusLabel = `${challenge.maxGuesses} guesses available`;
+
+  if (challenge.isCompleted) {
+    actionLabel = "View result";
+    statusLabel = challenge.solved
+      ? (guessesUsed > 0 ? `Solved in ${guessesUsed} of ${challenge.maxGuesses} guesses` : "Solved")
+      : "Completed · Not solved";
+  } else if (guessesUsed > 0) {
+    actionLabel = "Continue puzzle";
+    statusLabel = `${guessesUsed} of ${challenge.maxGuesses} guesses used`;
+  }
 
   return (
-    <section className={cn("relative overflow-hidden rounded-none p-5 sm:p-6", getSurfaceStyles("raised"))}>
-      <div className="pointer-events-none absolute left-0 right-0 top-0 h-1 bg-primary" />
-      <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-accent/20 blur-3xl" />
-
-      <div className="relative z-10 flex flex-wrap items-start justify-between gap-5">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className={cn("text-[10px] font-black tracking-[0.2em]", getChipStyles("outline"))}>
-              Daily Challenge
-            </span>
-            <span className={cn("text-[10px] font-black tracking-[0.2em]", getChipStyles(challenge.isCompleted ? "ghost" : "accent"))}>
-              {statusLabel}
-            </span>
-          </div>
-
-          <h2 className={cn("mt-3 text-2xl font-black uppercase tracking-tight sm:text-3xl", getGradientText("editorial"))}>
+    <section aria-label="Daily challenge" className="surface-public border-t-2 border-t-primary p-4 sm:p-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-muted-foreground">Today’s daily challenge · #{challenge.gameNumber}</p>
+          <h2 className="mt-1 font-[family-name:var(--font-barlow-condensed)] text-3xl font-bold leading-tight">
             {challenge.displayName}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Puzzle #{challenge.gameNumber.toString().padStart(3, "0")}
-          </p>
-          {challenge.isCompleted ? (
-            <p className="mt-2 inline-flex items-center gap-1 text-xs font-bold uppercase tracking-[0.16em] text-primary">
-              <Trophy className="h-3.5 w-3.5" />
-              {challenge.solved ? `Solved in ${challenge.guessCount ?? 0}/${challenge.maxGuesses}` : "Completed"}
-            </p>
-          ) : null}
+          <p className="mt-2 text-sm text-foreground">{statusLabel}</p>
+          {challenge.isCompleted && (
+            <p className="mt-1 text-sm text-muted-foreground">Daily puzzle resets at midnight IST.</p>
+          )}
         </div>
-
         <Link
           href="/daily"
-          className="inline-flex min-h-touch items-center rounded-none border border-primary/30 bg-primary/10 px-4 text-xs font-black uppercase tracking-[0.18em] text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          className="inline-flex min-h-touch shrink-0 items-center justify-center gap-2 bg-primary px-5 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         >
           {actionLabel}
-          <ArrowRight className="ml-2 h-4 w-4" />
+          <ArrowRight aria-hidden="true" className="size-4" />
         </Link>
       </div>
     </section>

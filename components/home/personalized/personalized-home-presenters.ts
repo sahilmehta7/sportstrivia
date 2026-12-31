@@ -5,7 +5,7 @@ import type {
 } from "@/types/personalized-home";
 
 export function getTrendingRailTitle(scope?: PersonalizedHomeTrendScope): string {
-  return scope === "PLATFORM" ? "Trending Now" : "Trending in Your Sports";
+  return scope === "PLATFORM" ? "Popular quizzes" : "Popular in your sports";
 }
 
 export function getRailTitle(rail: PersonalizedHomeRail): string {
@@ -44,7 +44,7 @@ export function getRailEyebrow(rail: PersonalizedHomeRail): string {
 
 export function getRailReasonLabel(rail: PersonalizedHomeRail, item: PersonalizedHomeQuizItem): string {
   if (rail.kind === "TRENDING_IN_YOUR_SPORTS" && rail.trendScope === "PLATFORM") {
-    return "Trending Now";
+    return "Popular quizzes";
   }
   return item.reasonLabel;
 }

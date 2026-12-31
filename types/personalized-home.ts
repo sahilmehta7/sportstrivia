@@ -86,6 +86,7 @@ export interface PersonalizedHomePayload {
   /** Legacy wire name for recent completed recurring-quiz history; not resumable attempts. */
   continuePlaying: PersonalizedHomeContinueItem[];
   dailyChallenge: PersonalizedHomeDailyChallenge | null;
+  sports: Array<{ slug: string; name: string }>;
   rails: PersonalizedHomeRail[];
   starterCollections: PersonalizedHomeStarterCollection[];
 }

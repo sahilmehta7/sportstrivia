@@ -33,12 +33,12 @@ function makeRail(kind: PersonalizedHomeRail["kind"], title: string): Personaliz
 describe("personalized-home presentation helpers", () => {
   it("returns truthful trending presentation metadata", () => {
     expect(getTrendingRailPresentation("SPORT_SCOPED")).toEqual({
-      title: "Trending in Your Sports",
+      title: "Popular in your sports",
       sourceKind: "TRENDING_SPORT",
     });
 
     expect(getTrendingRailPresentation("PLATFORM")).toEqual({
-      title: "Trending Now",
+      title: "Popular quizzes",
       sourceKind: "TRENDING_PLATFORM",
     });
   });
