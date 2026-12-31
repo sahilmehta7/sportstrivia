@@ -9,7 +9,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     services:
       postgres:
         image: postgres:16
@@ -112,6 +112,8 @@ jobs:
         env:
           AUTH_SECRET: local-ci-fixture-only-not-a-production-secret
           AUTH_TRUST_HOST: "true"
+          NEXTAUTH_URL: http://127.0.0.1:3200
+          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3200
           DB_MAX_CONNECTIONS: "1"
         run: |
           export DATABASE_URL='postgresql://fixture:fixture@127.0.0.1:55439/postgres?sslmode=disable'
@@ -136,3 +138,6 @@ jobs:
           done
           grep -q 'Ready' /tmp/sportstrivia-fixture-app.log
           npm run fixture:http || { cat /tmp/sportstrivia-fixture-app.log; exit 1; }
+          node --import tsx scripts/fixtures/check-completion-http.ts
+          npx playwright install chromium --only-shell
+          npm run fixture:browser
